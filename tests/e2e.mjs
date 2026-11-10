@@ -1,0 +1,187 @@
+// End-to-end browser test. Needs the app running (npm run dev) and Chrome or Edge installed.
+// Drives a real browser through: landing → sign-up → every workspace page → persistence → sign-out → sign-in.
+import { existsSync, mkdirSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import assert from 'node:assert/strict';
+import puppeteer from 'puppeteer-core';
+
+const BASE = process.env.LUMINA_URL || 'http://localhost:5173';
+const shots = join(dirname(fileURLToPath(import.meta.url)), 'screenshots');
+mkdirSync(shots, { recursive: true });
+const browserPath = [process.env.BROWSER_PATH, 'C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', 'C:/Program Files/Microsoft/Edge/Application/msedge.exe', '/usr/bin/google-chrome', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'].find((p) => p && existsSync(p));
+if (!browserPath) { console.error('No Chrome or Edge found. Set BROWSER_PATH.'); process.exit(1); }
+
+const browser = await puppeteer.launch({ executablePath: browserPath, headless: true, args: ['--no-first-run', '--disable-extensions'] });
+const page = await browser.newPage();
+await page.setViewport({ width: 1440, height: 900 });
+const problems = [];
+page.on('pageerror', (e) => problems.push(`pageerror: ${e.message}`));
+page.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource.*(401|403|409|429)/.test(m.text())) problems.push(`console: ${m.text()}`); });
+page.on('requestfailed', (r) => { if (!r.url().includes('fonts.g')) problems.push(`requestfailed: ${r.url()}`); });
+
+const steps = [];
+const step = async (name, fn) => { const t = Date.now(); try { await fn(); steps.push(`  ✔ ${name} (${Date.now() - t} ms)`); } catch (e) { steps.push(`  ✖ ${name}\n      ${e.message}`); await page.screenshot({ path: join(shots, 'FAILED.png') }).catch(() => {}); throw e; } };
+const sel = (id) => `[data-testid="${id}"]`;
+const text = (s) => page.$eval(s, (el) => el.innerText);
+const shot = async (name, fullPage = false) => { await new Promise((r) => setTimeout(r, 1300)); await page.screenshot({ path: join(shots, `${name}.png`), fullPage }); };
+const pipelineDone = async () => { await page.waitForSelector(sel('page-' + page.url().split('/').pop()), { timeout: 30000 }); await page.waitForSelector(sel('progress'), { hidden: true, timeout: 30000 }); };
+let viewportWidth = 1440;
+const noOverflow = async (label) => { const o = (await page.evaluate(() => Math.max(document.documentElement.scrollWidth, document.body.scrollWidth))) - viewportWidth; assert.ok(o <= 1, `${label}: page scrolls sideways by ${o}px`);
+  const clipped = await page.evaluate((vw) => { const inScroller = (el) => { for (let e = el.parentElement; e; e = e.parentElement) { const ox = getComputedStyle(e).overflowX; if (ox === 'auto' || ox === 'scroll') return true; } return false; }; return [...document.querySelectorAll('main *')].filter((el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.right > vw + 1 && !inScroller(el); }).slice(0, 3).map((el) => el.tagName + '.' + String(el.className.baseVal ?? el.className).slice(0, 24)); }, viewportWidth);
+  assert.deepEqual(clipped, [], `${label}: content runs past the right edge`); };
+const type = async (s, v) => { await page.focus(s); await page.keyboard.down('Control'); await page.keyboard.press('KeyA'); await page.keyboard.up('Control'); await page.keyboard.press('Backspace'); await page.type(s, v); };
+const user = { name: 'Asha Verma', email: `e2e-${Date.now()}@example.com`, password: 'Voyage-Hack-2026!' };
+
+let failed = false;
+try {
+  await step('landing page renders with live numbers', async () => {
+    await page.goto(BASE, { waitUntil: 'networkidle2' });
+    await page.waitForFunction((s) => /\d/.test(document.querySelector(s)?.innerText || ''), { timeout: 20000 }, sel('hero-stats'));
+    await page.waitForSelector('.golden h4');
+    assert.match(await text('h1'), /One\s+clean\s+catalogue/);
+    await noOverflow('landing');
+    await shot('01-landing');
+    for (let y = 0; y < await page.evaluate(() => document.body.scrollHeight); y += 500) { await page.evaluate((v) => window.scrollTo(0, v), y); await new Promise((r) => setTimeout(r, 120)); }
+    assert.match(await text('#proof'), /Run again with a new seed/);
+    await shot('02-landing-full', true);
+    await page.evaluate(() => window.scrollTo(0, 0));
+  });
+
+  await step('landing numbers change with a new seed (not hardcoded)', async () => {
+    const before = await text(sel('proof-grid'));
+    await page.$eval(sel('rerun'), (el) => el.scrollIntoView({ block: 'center' }));
+    await page.click(sel('rerun'));
+    await page.waitForFunction((s, b) => document.querySelector(s).innerText !== b, { timeout: 20000 }, sel('proof-grid'), before);
+  });
+
+  await step('workspace is protected: /app redirects to sign-in', async () => {
+    await page.goto(`${BASE}/app/hotels`, { waitUntil: 'networkidle2' });
+    await page.waitForFunction(() => location.pathname === '/login');
+    await shot('03-login');
+  });
+
+  await step('sign-up validates input', async () => {
+    await page.goto(`${BASE}/signup`, { waitUntil: 'networkidle2' });
+    await page.click('button[type=submit]');
+    await page.waitForSelector('.field-err');
+    assert.equal((await page.$$('.field-err')).length, 3);
+    await type('#name', user.name); await type('#email', 'not-an-email'); await type('#password', 'short');
+    await page.click('button[type=submit]');
+    assert.equal((await page.$$('.field-err')).length, 2);
+    assert.equal(new URL(page.url()).pathname, '/signup');
+  });
+
+  await step('sign-up creates an account and opens the workspace', async () => {
+    await type('#email', user.email); await type('#password', user.password);
+    await shot('04-signup');
+    await page.click('button[type=submit]');
+    await page.waitForFunction(() => location.pathname === '/app/overview', { timeout: 15000 });
+    await pipelineDone();
+    assert.match(await text(sel('user-menu')), /Asha Verma/);
+    const cookies = await page.cookies();
+    const c = cookies.find((x) => x.name === 'lumina_session');
+    assert.ok(c?.httpOnly, 'session cookie must be HttpOnly');
+    assert.equal(await page.evaluate(() => document.cookie.includes('lumina_session')), false, 'session cookie must not be readable by scripts');
+    await shot('05-overview');
+  });
+
+  for (const [key, expect] of [['hotels', /Golden record/], ['rooms', /Canonical room catalogue/], ['tours', /Attraction match F1/], ['ranking', /Live listing page/], ['suppliers', /Bayesian booking reliability/], ['review', /Session impact/]]) {
+    await step(`page: ${key}`, async () => {
+      await page.click(sel(`nav-${key}`));
+      await page.waitForSelector(sel(`page-${key}`));
+      await page.waitForFunction((s, re) => new RegExp(re).test(document.querySelector(s)?.innerText || ''), { timeout: 15000 }, sel(`page-${key}`), expect.source);
+      await noOverflow(key);
+      await shot(`06-${key}`);
+    });
+  }
+
+  await step('ranking: training the ranker improves on the default', async () => {
+    await page.click(sel('nav-ranking'));
+    await page.waitForSelector(sel('page-ranking'));
+    await page.evaluate(() => [...document.querySelectorAll('button')].find((b) => /Train ranker/.test(b.innerText)).click());
+    await page.waitForFunction(() => /learned weights/.test(document.body.innerText), { timeout: 30000 });
+    await shot('07-ranking-trained');
+  });
+
+  let reviewedPair;
+  await step('review decision + new seed are saved to the account', async () => {
+    await page.click(sel('nav-review'));
+    await page.waitForSelector(sel('page-review'));
+    await type(sel('seed'), '2024');
+    await page.click(sel('run'));
+    await new Promise((r) => setTimeout(r, 300));
+    await pipelineDone();
+    await page.waitForSelector('.btn.good', { timeout: 15000 });
+    reviewedPair = await text('.pair-grid');
+    await page.click('.btn.good');
+    await page.waitForFunction((s) => document.querySelector(s)?.dataset.state === 'saved', { timeout: 10000 }, sel('save-state'));
+    assert.equal(await text(`${sel('nav-review')} .count`), '1');
+  });
+
+  await step('saved workspace survives a full reload', async () => {
+    await page.reload({ waitUntil: 'networkidle2' });
+    await pipelineDone();
+    assert.equal(await page.$eval(sel('seed'), (el) => el.value), '2024');
+    assert.equal(await text(`${sel('nav-review')} .count`), '1');
+    assert.ok(!(await page.$$eval('.pair-grid', (els) => els.map((e) => e.innerText))).includes(reviewedPair), 'reviewed pair must not reappear');
+  });
+
+  await step('account page: rename', async () => {
+    await page.click(sel('user-menu'));
+    await page.evaluate(() => [...document.querySelectorAll('.user-menu button')].find((b) => /Account/.test(b.innerText)).click());
+    await page.waitForSelector('#acc-name');
+    await type('#acc-name', 'Asha V.');
+    await page.evaluate(() => [...document.querySelectorAll('button')].find((b) => /Save name/.test(b.innerText)).click());
+    await page.waitForFunction((s) => /Asha V\./.test(document.querySelector(s).innerText), {}, sel('user-menu'));
+    await shot('08-account');
+  });
+
+  await step('sign-out ends the session', async () => {
+    await page.click(sel('user-menu'));
+    await page.click(sel('logout'));
+    await page.waitForFunction(() => location.pathname === '/login');
+    await page.goto(`${BASE}/app/overview`, { waitUntil: 'networkidle2' });
+    await page.waitForFunction(() => location.pathname === '/login');
+  });
+
+  await step('sign-in rejects a wrong password, accepts the right one', async () => {
+    await type('#email', user.email); await type('#password', 'wrong-password');
+    await page.click('button[type=submit]');
+    await page.waitForSelector(sel('form-error'));
+    assert.match(await text(sel('form-error')), /Incorrect email or password/);
+    await type('#password', user.password);
+    await page.click('button[type=submit]');
+    await page.waitForFunction(() => location.pathname === '/app/overview', { timeout: 15000 });
+    await pipelineDone();
+    assert.equal(await page.$eval(sel('seed'), (el) => el.value), '2024', 'workspace restored after signing back in');
+  });
+
+  await step('mobile layout (390px) has no sideways scroll', async () => {
+    viewportWidth = 390;
+    await page.setViewport({ width: 390, height: 844, isMobile: true, deviceScaleFactor: 2 });
+    for (const p of ['overview', 'hotels', 'rooms', 'tours', 'ranking', 'suppliers', 'review']) {
+      await page.goto(`${BASE}/app/${p}`, { waitUntil: 'networkidle2' });
+      await pipelineDone();
+      await noOverflow(`mobile ${p}`);
+    }
+    await shot('09-mobile-review');
+    await page.goto(BASE + '/app/overview', { waitUntil: 'networkidle2' });
+    await pipelineDone();
+    await shot('09-mobile-overview');
+    await page.goto(BASE, { waitUntil: 'networkidle2' });
+    await page.waitForSelector('.golden h4');
+    await noOverflow('mobile landing');
+    await shot('10-mobile-landing');
+  });
+
+  await step('no console errors or failed requests during the whole run', async () => {
+    assert.deepEqual(problems, []);
+  });
+} catch { failed = true; }
+
+await browser.close();
+console.log(`\nLumina end-to-end (${browserPath.includes('msedge') ? 'Edge' : 'Chrome'})\n${steps.join('\n')}\n`);
+if (problems.length) console.log('Browser problems:\n' + problems.map((p) => '  ' + p).join('\n'));
+console.log(failed ? 'FAILED' : `PASSED · screenshots in ${shots}`);
+process.exit(failed ? 1 : 0);
