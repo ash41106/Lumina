@@ -132,30 +132,32 @@ export function trainEM(records, pairs, seed, iterations = 25, { updateU = true 
   });
   let lambda = Math.min(0.1, lambdaMax);
   const history = [];
-  let g = new Float64Array(comps.length);
+  // Many pairs share the same combination of field levels, so EM runs over the distinct combinations
+  // (a few thousand) weighted by how often each occurs, instead of over every pair on every iteration.
+  const patterns = new Map();
+  for (const c of comps) {
+    const key = FEATURES.map((f) => c.lv[f.key] ?? 'x').join('');
+    const pt = patterns.get(key);
+    if (pt) pt.n++; else patterns.set(key, { lv: FEATURES.map((f) => c.lv[f.key]), n: 1, g: 0 });
+  }
+  const pats = [...patterns.values()];
   for (let it = 0; it < iterations; it++) {
     const prior = Math.log(lambda / (1 - lambda));
-    let ll = 0;
-    comps.forEach((c, p) => {
-      let s = prior;
-      FEATURES.forEach((f, k) => { const l = c.lv[f.key]; if (l != null) s += Math.log(m[k][l] / u[k][l]); });
-      g[p] = 1 / (1 + Math.exp(-s));
-      ll += Math.abs(g[p] - 0.5);
-    });
+    let ll = 0, gs = 0;
     const num = FEATURES.map((f) => new Array(f.levels.length).fill(1e-3));
-    let gs = 0;
-    comps.forEach((c, p) => {
-      gs += g[p];
-      FEATURES.forEach((f, k) => { const l = c.lv[f.key]; if (l != null) num[k][l] += g[p]; });
-    });
-    m = num.map((row) => { const t = row.reduce((a, b) => a + b, 0); return row.map((x) => x / t); });
-    if (updateU) {
-      // Non-match levels come from the candidate pairs themselves (weighted by 1 - match probability):
-      // blocking keeps only nearby or similarly named pairs, so random pairs would overstate how rare closeness is.
-      const den = FEATURES.map((f) => new Array(f.levels.length).fill(0.5));
-      comps.forEach((c, p) => FEATURES.forEach((f, k) => { const l = c.lv[f.key]; if (l != null) den[k][l] += 1 - g[p]; }));
-      u = den.map((row) => { const t = row.reduce((a, b) => a + b, 0); return row.map((x) => x / t); });
+    const den = FEATURES.map((f) => new Array(f.levels.length).fill(0.5));
+    for (const pt of pats) {
+      let sc = prior;
+      for (let k = 0; k < pt.lv.length; k++) { const l = pt.lv[k]; if (l != null) sc += Math.log(m[k][l] / u[k][l]); }
+      pt.g = 1 / (1 + Math.exp(-sc));
+      ll += Math.abs(pt.g - 0.5) * pt.n;
+      gs += pt.g * pt.n;
+      for (let k = 0; k < pt.lv.length; k++) { const l = pt.lv[k]; if (l != null) { num[k][l] += pt.g * pt.n; den[k][l] += (1 - pt.g) * pt.n; } }
     }
+    m = num.map((row) => { const t = row.reduce((x, y) => x + y, 0); return row.map((x) => x / t); });
+    // Non-match levels come from the candidate pairs themselves (weighted by 1 - match probability):
+    // blocking keeps only nearby or similarly named pairs, so random pairs would overstate how rare closeness is.
+    if (updateU) u = den.map((row) => { const t = row.reduce((x, y) => x + y, 0); return row.map((x) => x / t); });
     lambda = Math.min(lambdaMax, Math.max(1e-4, gs / comps.length));
     history.push({ it, lambda, confidence: (ll / comps.length) * 2 });
   }

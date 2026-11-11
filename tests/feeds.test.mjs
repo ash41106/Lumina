@@ -193,3 +193,37 @@ test('feeds API: reading is open, changing the catalogue needs an account, jobs 
     assert.equal((await call('GET', '/api/feeds/catalogue')).json.records.length, 0, 'removing a city removes its records');
   } finally { await new Promise((r) => server.close(r)); }
 });
+
+test('production server: serves the built app, falls back to index.html for app routes, blocks path escapes, gzips the summary', async () => {
+  const { mkdtempSync, mkdirSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const dir = mkdtempSync(join(tmpdir(), 'lumina-dist-'));
+  mkdirSync(join(dir, 'assets'));
+  writeFileSync(join(dir, 'index.html'), '<!doctype html><title>Lumina</title>');
+  writeFileSync(join(dir, 'assets', 'app.js'), 'console.log(1)');
+  const { fetchImpl } = stubFetch();
+  const server = createApp({ dbPath: ':memory:', staticDir: dir, feeds: { fetchImpl, env: {}, ...fast } });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const home = await fetch(base + '/');
+    assert.match(await home.text(), /Lumina/);
+    assert.equal(home.headers.get('x-frame-options'), 'DENY');
+    assert.match(await (await fetch(base + '/app/hotels')).text(), /Lumina/, 'client-side routes get the app shell');
+    const js = await fetch(base + '/assets/app.js');
+    assert.match(js.headers.get('cache-control'), /immutable/);
+    assert.equal((await fetch(base + '/assets/missing.js')).status, 404);
+    assert.equal((await fetch(base + '/..%2f..%2fpackage.json')).status, 404, 'cannot read outside the build folder');
+    assert.equal((await fetch(base + '/api/nope')).status, 404);
+    assert.deepEqual(await (await fetch(base + '/api/feeds/summary')).json(), { empty: true });
+    const { city } = await server.feeds.addCity('Dubai');
+    await server.feeds.ingestCity(city);
+    const res = await fetch(base + '/api/feeds/summary');
+    const s = await res.json();
+    assert.equal(s.listings, 6);
+    assert.equal(s.hotels < 6, true, 'duplicates were merged on the server');
+    assert.ok(s.ms.total >= 0 && s.accuracy.labelled === 3);
+    assert.equal((await fetch(base + '/api/feeds/catalogue')).headers.get('content-encoding'), 'gzip');
+  } finally { await new Promise((r) => server.close(r)); }
+});

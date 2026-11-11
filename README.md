@@ -1,6 +1,6 @@
 # Lumina
 
-Multi-supplier intelligence for travel platforms. Lumina takes several noisy supplier feeds and turns them into one clean catalogue of hotels and sightseeing: duplicates merged, room types mapped, prices compared and listings ranked.
+Multi-supplier intelligence for travel platforms. Lumina takes several noisy supplier feeds and turns them into one clean catalogue of hotels and sightseeing: duplicates merged, room types mapped, prices compared and listings ranked. It runs on live data from real sources, with a simulation mode for stress tests.
 
 Built for the VoyageHack problem statement *Multi Supplier Optimization*.
 
@@ -36,26 +36,61 @@ Then open http://localhost:5173. On Windows you can double-click `run.bat` inste
 
 ## Data
 
-The workspace has two data sources, switched from the top bar:
+The workspace has two modes, switched from the top bar.
 
-- **Real hotels** (default). 678 real hotels across 10 cities from [Wikivoyage](https://en.wikivoyage.org) (CC BY-SA 4.0), stored in `public/data/real-hotels.json`. Names, addresses, coordinates and phone numbers are real. Star ratings, rooms, prices and the five supplier feeds are simulated around them.
-- **Generated.** Everything is generated from a seed, hotels included.
+### Live data (default once a city has been fetched)
 
-In both modes the five supplier feeds are simulated: different naming styles, typos, abbreviations, wrong coordinates, missing fields and duplicates. The generator's true answers are used only to score accuracy; the matchers never read them (there is a test for this).
+Nothing is generated. Type any city on the **Data Sources** page (or run `npm run ingest -- "Lisbon"`) and the server geocodes it, fetches every connected source, and stores the result in SQLite.
 
-About 0.6% of offer prices are deliberately wrong (10× too low or too high) so the price radar has something to find. Booking outcomes in the routing simulation are drawn from each supplier's hidden true reliability; the router only sees the estimate from booking history.
+| Source | Supplies | Needs |
+| --- | --- | --- |
+| OpenStreetMap (Overpass) | Hotels and attractions: names, coordinates, addresses, phones, stars, amenities | nothing |
+| Wikidata (SPARQL) | Hotels and attractions: names, coordinates, photos, websites | nothing |
+| Wikivoyage (MediaWiki API) | Hotels and attractions: descriptions, addresses, phones, guide prices | nothing |
+| TBO Holidays | Rooms, rates, cancellation policies, hotel content | `TBO_USERNAME`, `TBO_PASSWORD` |
+| Hotelbeds | Rooms, rates, cancellation, payment type; priced activities | `HOTELBEDS_API_KEY`, `HOTELBEDS_SECRET` |
+| Amadeus | Rooms, rates, cancellation, payment type | `AMADEUS_CLIENT_ID`, `AMADEUS_CLIENT_SECRET` |
 
-These are not real supplier feeds. Accuracy on real feeds will be lower, especially for room parsing.
+Copy `.env.example` to `.env`, fill in the keys you have and restart. Suppliers without keys stay off and the Data Sources page says which keys they need.
 
-To refresh the real-hotel file (optional, needs Python):
+How live mode stays honest:
+
+- **Accuracy without an answer key.** Many OpenStreetMap and Wikivoyage listings carry a Wikidata id. The matcher never reads it; afterwards it is used to score precision and recall on those listings.
+- **No invented prices.** With no pricing supplier connected, the room, ranking, routing, radar and what-if pages say what is missing instead of showing numbers.
+- **Comparable prices.** Every pricing supplier is asked for the same stay (one room, two adults, 30 days out by default) and prices are converted to US dollars at the day's exchange rate.
+- **Measured reliability.** After each fetch, a sample of each supplier's quotes is asked again (pre-book or rate check). The share that still holds at the same price is that supplier's reliability.
+- **Failures are contained.** Requests are rate-limited, retried with backoff and logged. If a source is down, its last good copy is kept.
+
+Limits to know about: the three pricing adapters follow the suppliers' public API references and are tested against stubbed responses, but have not been run with real credentials yet. Routing on live data is a projection, because Lumina does not place real bookings. Learning ranking weights needs real booking logs and is offered only in the simulation.
+
+### Simulation
+
+Five generated supplier feeds with different naming styles, typos, wrong coordinates, missing fields, duplicates and a few deliberately wrong prices. It exists to stress-test the engine against a known answer key and to demo the pricing pages without supplier keys. The matchers never read the answer key (there is a test for this).
+
+## Scale
+
+`npm run bench` times the engine on growing catalogues (generated feeds, so accuracy can be reported too). On a laptop:
+
+| Listings | Hotels | Pair comparisons skipped | Time | F1 |
+| --- | --- | --- | --- | --- |
+| 4,831 | 1,497 | 96.96% | 1.0 s | 0.9993 |
+| 19,533 | 5,991 | 99.23% | 4.2 s | 0.9994 |
+| 48,837 | 14,976 | 99.69% | 11.9 s | 0.9995 |
+
+`npm run bench -- live` does the same on the live catalogue stored on your machine, and `GET /api/feeds/summary` runs the engine on the server and returns the result.
+
+## Deploy
 
 ```bash
-python -m venv tools/.venv
-tools/.venv/Scripts/python -m pip install "scrapling[fetchers]"
-tools/.venv/Scripts/python tools/scrape_hotels.py
+npm start                      # builds the app, then one Node process serves the app and the API on port 8787
 ```
 
-The scraper sends one request at a time with a pause between requests and an honest User-Agent.
+Or with Docker (data is kept in the `/data` volume):
+
+```bash
+docker build -t lumina .
+docker run -p 8787:8787 -v lumina-data:/data --env-file .env lumina
+```
 
 ## Interface
 
@@ -75,7 +110,7 @@ With the app running, `node tools/create-user.mjs <email> <password> "Full Name"
 ## Tests
 
 ```bash
-npm test            # engine + API tests (Node's built-in test runner)
+npm test            # engine, API, live-feed and pricing-supplier tests (no network needed)
 npm run test:e2e    # real-browser test; needs the app running and Chrome or Edge installed
 ```
 
@@ -85,7 +120,8 @@ npm run test:e2e    # real-browser test; needs the app running and Chrome or Edg
 src/engine/     matching, room parsing, tours, ranking, data generator
 src/pages/      landing, auth, and the workspace pages
 server/         accounts + workspace API (Node, built-in SQLite)
+server/feeds/   live ingestion: one adapter per source, rate limiting, currency conversion, quote rechecks
 tests/          engine, API and browser tests
-tools/          real-hotel scraper, command-line user creation
+tools/          city ingestion, benchmark, command-line user creation
 public/data/    real-hotel dataset
 ```

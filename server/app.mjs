@@ -5,6 +5,10 @@ import http from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
 import { randomBytes, scrypt, timingSafeEqual, createHash } from 'node:crypto';
 import { promisify } from 'node:util';
+import { gzipSync } from 'node:zlib';
+import { existsSync, readFileSync, statSync } from 'node:fs';
+import { extname, join, resolve, sep } from 'node:path';
+import { summarise } from './summary.mjs';
 import { createFeeds } from './feeds/index.mjs';
 
 const scryptAsync = promisify(scrypt);
@@ -47,7 +51,10 @@ function validateWorkspace(d) {
   return { config: { seed: c.seed, hotelsPerCity: c.hotelsPerCity, noise: c.noise, source: c.source || 'generated', ...(c.catalogueVersion !== undefined ? { catalogueVersion: c.catalogueVersion } : {}) }, threshold: d.threshold, overrides: ov };
 }
 
-export function createApp({ dbPath = ':memory:', secureCookies = false, feeds: feedOptions = {} } = {}) {
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.ico': 'image/x-icon', '.woff2': 'font/woff2', '.md': 'text/markdown; charset=utf-8', '.txt': 'text/plain; charset=utf-8' };
+const SECURITY = { 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'strict-origin-when-cross-origin', 'X-Frame-Options': 'DENY' };
+
+export function createApp({ dbPath = ':memory:', secureCookies = false, feeds: feedOptions = {}, staticDir = null } = {}) {
   const db = new DatabaseSync(dbPath);
   db.exec('PRAGMA busy_timeout = 5000');
   db.exec(`
@@ -88,8 +95,27 @@ export function createApp({ dbPath = ':memory:', secureCookies = false, feeds: f
   const publicUser = (u) => ({ id: u.id, email: u.email, name: u.name, createdAt: u.created_at });
   const cookie = (value, maxAgeSec) => `${COOKIE}=${value}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${maxAgeSec}${secureCookies ? '; Secure' : ''}`;
   const send = (res, status, body, headers = {}) => {
-    res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', ...headers });
-    res.end(JSON.stringify(body));
+    let payload = Buffer.from(JSON.stringify(body));
+    const h = { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...SECURITY, ...headers };
+    // The catalogue runs to megabytes of JSON; compress anything sizeable when the client accepts it.
+    if (payload.length > 2048 && /\bgzip\b/.test(res.req?.headers['accept-encoding'] || '')) { payload = gzipSync(payload); h['Content-Encoding'] = 'gzip'; h.Vary = 'Accept-Encoding'; }
+    res.writeHead(status, h);
+    res.end(payload);
+  };
+
+  // ---- built web app, served by this same process in production (npm start)
+  const root = staticDir && existsSync(join(staticDir, 'index.html')) ? resolve(staticDir) : null;
+  const serveStatic = (req, res, path) => {
+    let file = resolve(root, `.${decodeURIComponent(path)}`);
+    if (file !== root && !file.startsWith(root + sep)) return false; // never leave the build folder
+    if (!existsSync(file) || !statSync(file).isFile()) {
+      if (extname(path)) return false; // a missing asset is a real 404
+      file = join(root, 'index.html'); // any other path is a client-side route
+    }
+    const html = file.endsWith('index.html');
+    res.writeHead(200, { 'Content-Type': MIME[extname(file).toLowerCase()] || 'application/octet-stream', 'Cache-Control': html ? 'no-cache' : file.includes(`${sep}assets${sep}`) ? 'public, max-age=31536000, immutable' : 'public, max-age=3600', ...SECURITY });
+    res.end(req.method === 'HEAD' ? undefined : readFileSync(file));
+    return true;
   };
   const tokenFrom = (req) => {
     const m = (req.headers.cookie || '').split(';').map((c) => c.trim()).find((c) => c.startsWith(`${COOKIE}=`));
@@ -122,6 +148,7 @@ export function createApp({ dbPath = ':memory:', secureCookies = false, feeds: f
   const checkEmail = (v) => { const e = str(v).trim().toLowerCase(); if (e.length > 254 || !EMAIL_RE.test(e)) throw new HttpError(400, 'Enter a valid email address', 'email'); return e; };
   const checkPassword = (v, field = 'password') => { const p = str(v); if (p.length < 8) throw new HttpError(400, 'Password must be at least 8 characters', field); if (p.length > 200) throw new HttpError(400, 'Password is too long', field); return p; };
 
+  let summaryCache = null;
   const routes = {
     'POST /api/auth/signup': async (req, res) => {
       const b = await readBody(req);
@@ -186,6 +213,13 @@ export function createApp({ dbPath = ':memory:', secureCookies = false, feeds: f
     // ---- live catalogue: open data is readable by anyone, changing it needs an account
     'GET /api/feeds/status': async (_req, res) => send(res, 200, feeds.status()),
     'GET /api/feeds/catalogue': async (_req, res) => send(res, 200, feeds.catalogue()),
+    // The engine run on the server over the whole live catalogue. Recomputed only when the catalogue changes.
+    'GET /api/feeds/summary': async (_req, res) => {
+      const cat = feeds.catalogue();
+      if (!cat.records.length) return send(res, 200, { empty: true });
+      if (summaryCache?.version !== cat.version) summaryCache = summarise(cat);
+      send(res, 200, summaryCache);
+    },
     'POST /api/feeds/cities': async (req, res) => {
       auth(req);
       const name = str((await readBody(req)).name).trim().replace(/\s+/g, ' ');
@@ -215,6 +249,7 @@ export function createApp({ dbPath = ':memory:', secureCookies = false, feeds: f
     const path = new URL(req.url, 'http://x').pathname.replace(/\/+$/, '');
     const handler = routes[`${req.method} ${path}`];
     try {
+      if (!handler && root && !path.startsWith('/api') && (req.method === 'GET' || req.method === 'HEAD') && serveStatic(req, res, path || '/')) return;
       if (!handler) throw new HttpError(404, 'Not found');
       await handler(req, res);
     } catch (err) {
