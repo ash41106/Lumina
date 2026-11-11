@@ -3,6 +3,7 @@ import { generateWorld, SUPPLIERS, CITIES } from './generator.js';
 import { prepare, block, trainEM, cluster, evaluate, prCurve, goldenRecord } from './hotelMatcher.js';
 import { mapRooms, roomAccuracy, parseRoom } from './rooms.js';
 import { matchTours, tourMetrics } from './tours.js';
+import { flagPrices, anomalyMetrics } from './anomaly.js';
 
 export const STAGES = [
   { key: 'ingest', label: 'Ingesting supplier feeds' },
@@ -57,17 +58,22 @@ export function resolveEntities(run, threshold, overrides) {
   const { records, em, reliability } = run;
   const groups = cluster(records, em.scored, threshold, overrides);
   const metrics = evaluate(records, groups);
+  const anomalies = [];
   const entities = groups.map((ids, idx) => {
     const golden = goldenRecord(records, ids, reliability);
     const rooms = mapRooms(records, ids);
+    // Quarantine prices that are almost certainly feed errors before they can win a comparison.
+    const flags = flagPrices(rooms, `E${idx}`, golden.name);
+    flags.forEach((f) => anomalies.push(f));
+    const suspect = new Set(flags.map((f) => f.offerId));
     const leadOffers = [];
     const bySup = {};
-    ids.forEach((i) => records[i].offers.forEach((o) => { if (o.available) (bySup[records[i].supplier] ||= []).push({ ...o, supplier: records[i].supplier }); }));
+    ids.forEach((i) => records[i].offers.forEach((o) => { if (o.available && !suspect.has(o.id)) (bySup[records[i].supplier] ||= []).push({ ...o, supplier: records[i].supplier }); }));
     Object.values(bySup).forEach((os) => leadOffers.push(os.sort((a, b) => a.price - b.price)[0]));
     return { id: `E${idx}`, ids, golden, rooms, leadOffers, suppliers: [...new Set(ids.map((i) => records[i].supplier))] };
   });
   const pairIndex = new Map(em.scored.map((e) => [`${e.i}-${e.j}`, e]));
-  return { groups, metrics, entities, pairIndex };
+  return { groups, metrics, entities, pairIndex, anomalies, anomalyEval: anomalyMetrics(records, anomalies) };
 }
 
 export function supplierScorecards(run, entities) {

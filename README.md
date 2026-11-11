@@ -26,6 +26,12 @@ Then open http://localhost:5173. On Windows you can double-click `run.bat` inste
 | Sightseeing | Matches the same attraction across suppliers, then keeps packages apart when transfer, meal, ticket type or guide differ. Compares prices with the value of inclusions removed. |
 | Ranking | Picks the best offer per hotel (price, cancellation, payment terms, supplier reliability) and ranks hotels with adjustable weights. Can learn the weights from simulated bookings (pairwise, RankNet-style). |
 | Supplier scorecards | Booking reliability with Bayesian credible intervals, price win rate, content quality, location error. |
+| Experience ranking | One card per attraction on the listing page, showing the package recommended for the traveller type (price after inclusions, rating, review volume, cancellation, supplier reliability). |
+| Price radar | Catches feed errors such as a slipped decimal point by comparing each price with the same room and board from other suppliers. Suspect prices are held back from comparison, ranking and routing. |
+| Smart routing | For each booking, orders suppliers by chance of confirming × value of the booking and fails over to the next supplier. Compared in simulation against cheapest-only and most-reliable-only. |
+| What-if lab | Switch a supplier off or change its prices and see the effect on sellable hotels, lowest prices, conversion and profit. |
+| Ask Lumina | Plain-English search over hotels, rooms and experiences ("5-star hotels in Dubai under $400 with free cancellation"). Rule-based, runs in the browser, shows every filter it applied. |
+| Live feed | Replays a city's supplier listings arriving one by one and merging into hotels on a map. |
 | Review queue | Shows only the pairs the model is unsure about. Decisions become must-link / cannot-link constraints. |
 
 ## Data
@@ -36,6 +42,8 @@ The workspace has two data sources, switched from the top bar:
 - **Generated.** Everything is generated from a seed, hotels included.
 
 In both modes the five supplier feeds are simulated: different naming styles, typos, abbreviations, wrong coordinates, missing fields and duplicates. The generator's true answers are used only to score accuracy; the matchers never read them (there is a test for this).
+
+About 0.6% of offer prices are deliberately wrong (10× too low or too high) so the price radar has something to find. Booking outcomes in the routing simulation are drawn from each supplier's hidden true reliability; the router only sees the estimate from booking history.
 
 These are not real supplier feeds. Accuracy on real feeds will be lower, especially for room parsing.
 

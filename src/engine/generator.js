@@ -284,6 +284,14 @@ export function generateWorld({ seed, hotelsPerCity, noise, realHotels = null })
       if (rng.chance(sup.dup * noise)) records.push(renderHotel(rng, h, sup, noise * 1.4, city, `${sup.id}-${records.length}`));
     }
   }
+  // Rare feed errors (decimal slip or wrong currency) drawn from a separate stream so everything else is unchanged.
+  const grng = makeRng(seed + 7919);
+  for (const r of records) for (const o of r.offers) if (grng.chance(0.006 * noise)) {
+    const high = grng.chance(0.4);
+    o.price = Math.max(1, Math.round(o.price * (high ? grng.float(8, 12) : grng.float(0.08, 0.12))));
+    o._truthGlitch = high ? 'high' : 'low';
+  }
+
   const tours = canonicalTours(rng);
   const tourRecords = [];
   for (const t of tours) for (const sup of SUPPLIERS) if (rng.chance(sup.tourCov)) tourRecords.push(renderTour(rng, t, sup, noise, `${sup.id}-t${tourRecords.length}`));

@@ -97,7 +97,7 @@ try {
     await shot('05-overview');
   });
 
-  for (const [key, expect] of [['hotels', /Golden record/], ['rooms', /Canonical room catalogue/], ['tours', /Attraction match F1/], ['ranking', /Live listing page/], ['suppliers', /Bayesian booking reliability/], ['review', /Session impact/]]) {
+  for (const [key, expect] of [['hotels', /Golden record/], ['rooms', /Canonical room catalogue/], ['tours', /Attraction match F1/], ['ranking', /Live listing page/], ['suppliers', /Bayesian booking reliability/], ['review', /Session impact/], ['ask', /Understood as/], ['live', /Arrival log/], ['routing', /Three strategies/], ['radar', /Held-back prices/], ['whatif', /Hotels you can sell/]]) {
     await step(`page: ${key}`, async () => {
       await page.click(sel(`nav-${key}`));
       await page.waitForSelector(sel(`page-${key}`));
@@ -106,6 +106,49 @@ try {
       await shot(`06-${key}`);
     });
   }
+
+  await step('ask: a plain-English request becomes filters and results', async () => {
+    await page.click(sel('nav-ask'));
+    await page.waitForSelector(sel('page-ask'));
+    await type(sel('ask-input'), '4 star hotels in Tokyo with breakfast and free cancellation');
+    await page.click(sel('ask-go'));
+    await page.waitForFunction((s) => /Tokyo/.test(document.querySelector(s)?.innerText || ''), {}, sel('ask-chips'));
+    const chips = await text(sel('ask-chips'));
+    for (const want of [/4★/, /Breakfast/, /Free cancellation/]) assert.match(chips, want);
+    assert.match(await text(sel('ask-summary')), /\d+ hotels? match/);
+    assert.ok((await page.$$(`${sel('ask-results')} .card`)).length > 0, 'results are listed');
+    await type(sel('ask-input'), 'guided tours in Paris');
+    await page.click(sel('ask-go'));
+    await page.waitForFunction((s) => /experience package/.test(document.querySelector(s)?.innerText || ''), {}, sel('ask-summary'));
+    await shot('06b-ask-tours');
+  });
+
+  await step('routing: smart routing converts more bookings than cheapest-only', async () => {
+    await page.click(sel('nav-routing'));
+    await page.waitForSelector(sel('routing-lift'));
+    const lift = Number(await page.$eval(sel('routing-lift'), (el) => el.dataset.lift));
+    assert.ok(lift > 0.02, `conversion lift ${lift}`);
+  });
+
+  await step('what-if: switching a supplier off shrinks the catalogue, reset restores it', async () => {
+    await page.click(sel('nav-whatif'));
+    await page.waitForSelector(sel('whatif-bookable'));
+    const n = async () => Number((await text(sel('whatif-bookable'))).replace(/\D/g, ''));
+    const before = await n();
+    await page.click(sel('whatif-preset-0'));
+    await page.waitForFunction((s, b) => Number(document.querySelector(s).innerText.replace(/\D/g, '')) < b, {}, sel('whatif-bookable'), before);
+    await shot('06c-whatif-scenario');
+    await page.click(sel('whatif-reset'));
+    await page.waitForFunction((s, b) => Number(document.querySelector(s).innerText.replace(/\D/g, '')) === b, {}, sel('whatif-bookable'), before);
+  });
+
+  await step('sightseeing: changing traveller type re-ranks the experience listing', async () => {
+    await page.click(sel('nav-tours'));
+    await page.waitForSelector(sel('tour-ranking'));
+    assert.ok((await page.$$(`${sel('tour-ranking')} .rank-item`)).length >= 3);
+    await page.click(sel('tour-persona-all-in'));
+    await page.waitForFunction(() => document.querySelector('[data-testid="tour-persona-all-in"]').classList.contains('on'));
+  });
 
   await step('ranking: training the ranker improves on the default', async () => {
     await page.click(sel('nav-ranking'));

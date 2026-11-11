@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AnimatePresence, motion, useScroll, useSpring } from 'framer-motion';
-import { ArrowLeft, ArrowRight, ArrowUpRight, BedDouble, Building2, ChevronDown, Fingerprint, Layers, ListOrdered, RefreshCw, ShieldCheck, Star, Ticket, TrendingDown, Wallet } from 'lucide-react';
+import { ArrowLeft, ArrowRight, ArrowUpRight, BedDouble, Building2, ChevronDown, Fingerprint, GitBranch, Layers, ListOrdered, RefreshCw, ShieldAlert, ShieldCheck, Star, Ticket, TrendingDown, Wallet } from 'lucide-react';
 import Logo from '../components/Logo';
 import { Counter, SupplierChip, fmt, pct } from '../components/ui';
 import { SUPPLIERS } from '../engine/generator.js';
@@ -190,6 +190,9 @@ function Features({ live }) {
       sample: best && [`Most reliable this run: ${supplierName(best.supplier)} · ${pct(best.mean)} (${pct(best.lo)}–${pct(best.hi)})`] },
     { icon: TrendingDown, wide: true, title: 'Price gaps, found automatically', text: 'Once hotels and rooms are matched, the same product at different prices becomes obvious, and so does the cheapest reliable offer.',
       sample: live && [`Average gap between suppliers this run: ${pct(live.avgSpread)}`] },
+    { icon: GitBranch, wide: true, title: 'Bookings routed to the supplier that will confirm', text: 'Each booking goes to the supplier with the best mix of margin and reliability, and moves to the next one automatically if it fails. Test losing a supplier before it happens.' },
+    { icon: ShieldAlert, wide: true, title: 'Price errors stopped at the door', text: 'A slipped decimal point would win every comparison and then fail at booking. Lumina checks each price against the same room from other suppliers and holds back the impossible ones.',
+      sample: live?.resolved.anomalies && [`${live.resolved.anomalies.length} suspicious prices held back this run`] },
   ];
   return (
     <div className="bento">

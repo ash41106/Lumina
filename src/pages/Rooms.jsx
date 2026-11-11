@@ -14,7 +14,7 @@ export default function Rooms({ run, resolved }) {
   const parity = useMemo(() => {
     const out = [];
     for (const e of resolved.entities) for (const r of e.rooms) for (const b of r.boards) {
-      const sups = new Set(b.offers.filter((o) => o.available).map((o) => o.supplier));
+      const sups = new Set(b.offers.filter((o) => o.available && !o.suspect).map((o) => o.supplier));
       if (sups.size >= 2 && b.spread >= 0.1) out.push({ e, r, b });
     }
     return out.sort((a, b) => b.b.spread - a.b.spread);
@@ -43,12 +43,13 @@ export default function Rooms({ run, resolved }) {
                         const os = b.offers.filter((o) => o.supplier === s.id);
                         if (!os.length) return <td key={s.id} className="empty">—</td>;
                         const o = os[0];
-                        const isBest = o.available && o.price === b.min && b.offers.length > 1;
+                        const isBest = o.available && !o.suspect && o.price === b.min && b.offers.length > 1;
                         return (
                           <td key={s.id} title={`Supplier calls it: "${o.rawName}"`}>
                             <div className="price-cell">
                               <b className={isBest ? 'best' : ''} style={{ textDecoration: o.available ? 'none' : 'line-through' }}>${fmt(o.price)}</b>
                               <span className="small dim" style={{ maxWidth: 150, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{o.rawName}</span>
+                              {o.suspect && <span className="chip rose">Likely price error · held back</span>}
                               <span className="small">{o.refundable ? <span className="best">Free cancel {o.freeCancelDays}d</span> : <span className="bad-text">Non-refundable</span>}</span>
                             </div>
                           </td>
@@ -90,7 +91,7 @@ export default function Rooms({ run, resolved }) {
             <motion.div key={e.id + r.key + b.board} className="rec hover-lift" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.04 }}>
               <div className="row between"><div className="nm">{e.golden.name}</div><span className="chip rose">{pct(b.spread, 0)}</span></div>
               <div className="meta">{r.cls} {r.bed}{r.view !== 'None' ? ` · ${r.view}` : ''} · {BOARD_LABEL[b.board]}</div>
-              <div className="row wrap" style={{ gap: 6, marginTop: 6 }}>{b.offers.filter((o) => o.available).map((o) => <span key={o.id} className="row small" style={{ gap: 4 }}><SupplierChip id={o.supplier} /> ${fmt(o.price)}</span>)}</div>
+              <div className="row wrap" style={{ gap: 6, marginTop: 6 }}>{b.offers.filter((o) => o.available && !o.suspect).map((o) => <span key={o.id} className="row small" style={{ gap: 4 }}><SupplierChip id={o.supplier} /> ${fmt(o.price)}</span>)}</div>
             </motion.div>
           ))}
         </div>

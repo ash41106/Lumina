@@ -278,3 +278,15 @@
   .v-card footer { grid-template-columns: repeat(2, minmax(0, 1fr)) auto; }
   .v-card footer > div:nth-child(2) { display: none; }
 }
+
+/* ---------- Optimise pages: ask, live feed, routing, radar, what-if ---------- */
+.nav-scroll { display: flex; flex-direction: column; gap: 3px; flex: 1; min-height: 0; overflow-y: auto; margin: 0 -6px; padding: 0 6px; scrollbar-width: thin; }
+.big-num { font-family: var(--display); font-size: 28px; font-weight: 800; letter-spacing: -0.02em; line-height: 1.15; margin-top: 2px; }
+.ask-form { display: flex; gap: 10px; align-items: stretch; flex-wrap: wrap; }
+.ask-form .search { padding: 13px 16px; border-radius: 999px; font-size: 15px; }
+.ask-form .btn { border-radius: 999px; padding-inline: 22px; }
+.live-map { width: 100%; height: auto; display: block; border-radius: 14px; background: var(--surface-2); border: 1px solid var(--line2); }
+.live-ring { stroke: var(--ink); opacity: 0.55; }
+@media (max-width: 900px) {
+  .nav-scroll { flex-direction: row; overflow: visible; flex: none; margin: 0; padding: 0; }
+}

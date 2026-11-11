@@ -3,7 +3,10 @@ import assert from 'node:assert/strict';
 import { generateWorld, CITIES } from '../src/engine/generator.js';
 import { prepare, block, trainEM, cluster, evaluate } from '../src/engine/hotelMatcher.js';
 import { parseRoom, roomKey } from '../src/engine/rooms.js';
-import { parseTour, sigOf } from '../src/engine/tours.js';
+import { parseTour, sigOf, rankExperiences, TOUR_PERSONAS } from '../src/engine/tours.js';
+import { flagPrices } from '../src/engine/anomaly.js';
+import { simulateRouting, routePlan, applyScenario, catalogueStats } from '../src/engine/routing.js';
+import { ask, parseQuery } from '../src/engine/ask.js';
 import { jaroWinkler, haversine, nameTokens } from '../src/engine/text.js';
 import { runPipeline, resolveEntities, supplierScorecards } from '../src/engine/pipeline.js';
 import { learnToRank, buildListing, PERSONAS } from '../src/engine/ranking.js';
@@ -189,4 +192,92 @@ test('real hotels collected by the scraper are used as-is and still resolve accu
   }
   const generated = await runPipeline(cfg({ source: 'generated' }), null, data.cities);
   assert.equal(generated.world.realCount, 0, 'generated mode ignores the dataset');
+});
+
+test('price radar: injected feed errors are caught with almost no false alarms and never win a comparison', async () => {
+  for (const seed of [3, 42, 808]) {
+    const run = await runPipeline(cfg({ seed, hotelsPerCity: 30 }));
+    const { entities, anomalies, anomalyEval } = resolveEntities(run, 0.8, {});
+    assert.ok(anomalyEval.injected > 5, 'the feeds contain errors to find');
+    assert.ok(anomalyEval.precision >= 0.9, `seed ${seed} precision ${anomalyEval.precision}`);
+    assert.ok(anomalyEval.recall >= 0.8, `seed ${seed} recall ${anomalyEval.recall}`);
+    const held = new Set(anomalies.map((a) => a.offerId));
+    for (const e of entities) assert.ok(e.leadOffers.every((o) => !held.has(o.id)), 'held-back prices are not lead offers');
+  }
+});
+
+test('price radar does not read the generator marker', () => {
+  const rooms = () => [{ cls: 'Deluxe', bed: 'King', view: 'None', offers: [], boards: [{ board: 'BB', offers: [100, 104, 11, 98].map((price, i) => ({ id: `o${i}`, supplier: `s${i}`, price, available: true, parsed: { board: 'BB' } })) }] }];
+  const a = rooms(); a.forEach((m) => (m.offers = m.boards.flatMap((b) => b.offers)));
+  const flags = flagPrices(a, 'E0', 'Test Hotel');
+  assert.deepEqual(flags.map((f) => f.offerId), ['o2']);
+  assert.equal(flags[0].kind, 'low');
+  assert.equal(a[0].boards[0].min, 98, 'price range ignores the held-back offer');
+});
+
+test('smart routing beats cheapest-only on conversion and profit, and never reads true reliability', async () => {
+  const run = await runPipeline(cfg({ hotelsPerCity: 30 }));
+  const { entities } = resolveEntities(run, 0.8, {});
+  const sim = simulateRouting(entities, run.reliability, 42);
+  const { cheapest, reliable, lumina } = sim.results;
+  assert.ok(lumina.conversion > cheapest.conversion + 0.03, `lumina ${lumina.conversion} vs cheapest ${cheapest.conversion}`);
+  assert.ok(lumina.conversion >= reliable.conversion);
+  assert.ok(lumina.profit >= cheapest.profit, 'failover does not cost profit');
+  assert.ok(lumina.rescued > 0);
+  assert.deepEqual(simulateRouting(entities, run.reliability, 42).results, sim.results, 'deterministic per seed');
+  const product = { offers: [{ supplier: 'a', price: 100 }, { supplier: 'b', price: 101 }, { supplier: 'c', price: 140 }] };
+  const plan = routePlan(product, { a: 0.6, b: 0.98, c: 0.99 });
+  assert.deepEqual(plan.map((c) => c.supplier), ['b', 'a'], 'reliable near-equal price goes first; far too expensive supplier is not used');
+});
+
+test('what-if scenarios: dropping a supplier never grows the catalogue; price rises never lower the best price', async () => {
+  const run = await runPipeline(cfg());
+  const { entities } = resolveEntities(run, 0.8, {});
+  const base = catalogueStats(entities);
+  const dropped = catalogueStats(applyScenario(entities, { drop: ['atlas'] }), entities);
+  assert.ok(dropped.bookable < base.bookable && dropped.compared < base.compared);
+  assert.ok(dropped.priceIndex >= 1 - 1e-9);
+  const pricier = catalogueStats(applyScenario(entities, { shift: { kite: 0.1 } }), entities);
+  assert.equal(pricier.bookable, base.bookable);
+  assert.ok(pricier.avgBest > base.avgBest);
+  assert.deepEqual(catalogueStats(applyScenario(entities, {})), base, 'empty scenario changes nothing');
+  assert.equal(entities[0].suppliers.length > 0, true, 'original catalogue is not mutated');
+});
+
+test('ask: plain-English requests become the right filters and every result satisfies them', async () => {
+  const run = await runPipeline(cfg({ hotelsPerCity: 30 }));
+  const { entities } = resolveEntities(run, 0.8, {});
+  const ctx = { entities, attractions: run.tours.attractions, reliability: run.reliability };
+  const q = parseQuery('5-star hotels in Dubai under $400 with free cancellation and a pool');
+  assert.equal(q.domain, 'hotels');
+  assert.deepEqual({ city: q.filters.city, stars: q.filters.stars, maxPrice: q.filters.maxPrice, refundable: q.filters.refundable, amenities: q.filters.amenities }, { city: 'Dubai', stars: 5, maxPrice: 400, refundable: true, amenities: ['Pool'] });
+  const a = ask('4 star hotels in Tokyo with breakfast and free cancellation under $500', ctx);
+  assert.ok(a.results.length > 0);
+  for (const x of a.results) {
+    assert.equal(x.entity.golden.city, 'Tokyo'); assert.equal(x.entity.golden.stars, 4);
+    assert.ok(x.offer.refundable && x.offer.available && !x.offer.suspect && x.offer.price <= 500); assert.equal(x.board, 'BB');
+  }
+  const cheap = ask('cheapest hotels in Paris', ctx).results.map((x) => x.offer.price);
+  assert.deepEqual(cheap, [...cheap].sort((m, n) => m - n));
+  const t = ask('guided tours in Paris with free cancellation', ctx);
+  assert.equal(t.domain, 'tours');
+  assert.ok(t.results.length > 0);
+  for (const x of t.results) { assert.equal(x.attraction.city, 'Paris'); assert.ok(x.variant.inc.guide); assert.equal(x.variant.cancellation, 'free'); }
+  assert.equal(parseQuery('pool view room in Bali').filters.view, 'Pool');
+  assert.equal(parseQuery('pool view room in Bali').filters.amenities, undefined);
+  assert.equal(ask('hotels in Atlantis under $1', ctx).results.length, 0);
+});
+
+test('experience ranking: one card per attraction, traveller type changes the recommended package', async () => {
+  const run = await runPipeline(cfg());
+  for (const c of CITIES) {
+    const balanced = rankExperiences(run.tours.attractions, c.name, run.reliability, TOUR_PERSONAS.Balanced);
+    assert.equal(balanced.length, run.tours.attractions.filter((a) => a.city === c.name).length);
+    for (let i = 1; i < balanced.length; i++) assert.ok(balanced[i - 1].s >= balanced[i].s);
+    for (const x of balanced) for (const v of Object.values(x.pick.features)) assert.ok(v >= 0 && v <= 1.0001);
+    const budget = rankExperiences(run.tours.attractions, c.name, run.reliability, TOUR_PERSONAS['Budget hunter']);
+    const premium = rankExperiences(run.tours.attractions, c.name, run.reliability, TOUR_PERSONAS['All-in premium']);
+    const total = (list) => list.reduce((s, x) => s + x.pick.variant.value, 0);
+    assert.ok(total(premium) >= total(budget), 'premium travellers are shown fuller packages');
+  }
 });

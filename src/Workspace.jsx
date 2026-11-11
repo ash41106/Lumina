@@ -1,7 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Navigate, useNavigate, useParams } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
-import { BedDouble, Building2, Check, ChevronsUpDown, CloudOff, Database, Globe2, LayoutDashboard, ListOrdered, Loader2, LogOut, Moon, Play, Search, Settings, ShieldCheck, Ticket, UserCheck } from 'lucide-react';
+import { BedDouble, Building2, Check, ChevronsUpDown, CloudOff, Database, FlaskConical, GitBranch, Globe2, LayoutDashboard, ListOrdered, Loader2, LogOut, Moon, Play, Radar as RadarIcon, Radio, Search, Settings, ShieldCheck, Sparkles, Ticket, UserCheck } from 'lucide-react';
+import Ask from './pages/Ask';
+import Live from './pages/Live';
+import Routing from './pages/Routing';
+import Radar from './pages/Radar';
+import WhatIf from './pages/WhatIf';
 import { runPipeline, resolveEntities, supplierScorecards, STAGES } from './engine/pipeline.js';
 import { api, useAuth } from './auth';
 import { loadRealHotels } from './liveRun';
@@ -19,13 +24,18 @@ import Review from './pages/Review';
 import Account from './pages/Account';
 
 const PAGES = [
-  { key: 'overview', label: 'Command Center', icon: LayoutDashboard, desc: 'The whole multi-supplier catalogue at a glance', el: Overview },
+  { key: 'overview', group: 'Catalogue', label: 'Command Center', icon: LayoutDashboard, desc: 'The whole multi-supplier catalogue at a glance', el: Overview },
+  { key: 'ask', label: 'Ask Lumina', icon: Sparkles, desc: 'Search hotels and experiences across every supplier in plain English', el: Ask },
+  { key: 'live', label: 'Live Feed', icon: Radio, desc: 'Watch supplier listings arrive and merge into single hotels', el: Live },
   { key: 'hotels', label: 'Hotel Resolution', icon: Building2, desc: 'Duplicate hotels merged, with the evidence behind every match', el: Hotels },
   { key: 'rooms', label: 'Room Mapping', icon: BedDouble, desc: 'One room catalogue and price comparison across suppliers', el: Rooms },
-  { key: 'tours', label: 'Sightseeing', icon: Ticket, desc: 'Same attraction, different package: matched without losing the differences', el: Tours },
-  { key: 'ranking', label: 'Ranking Studio', icon: ListOrdered, desc: 'Listing order that balances price, quality and reliability, and learns from bookings', el: Ranking },
-  { key: 'suppliers', label: 'Supplier Intel', icon: ShieldCheck, desc: 'Reliability, price wins and content quality for every supplier', el: Suppliers },
+  { key: 'tours', label: 'Sightseeing', icon: Ticket, desc: 'Same attraction, different package: matched, compared and ranked without losing the differences', el: Tours },
   { key: 'review', label: 'Review Queue', icon: UserCheck, desc: 'Decide only the pairs the model is unsure about', el: Review },
+  { key: 'ranking', group: 'Optimise', label: 'Ranking Studio', icon: ListOrdered, desc: 'Listing order that balances price, quality and reliability, and learns from bookings', el: Ranking },
+  { key: 'routing', label: 'Smart Routing', icon: GitBranch, desc: 'Send each booking to the supplier most likely to confirm it profitably, with automatic failover', el: Routing },
+  { key: 'radar', label: 'Price Radar', icon: RadarIcon, desc: 'Supplier price errors caught before they reach a customer', el: Radar },
+  { key: 'whatif', label: 'What-if Lab', icon: FlaskConical, desc: 'See what losing a supplier or a price change would do, before it happens', el: WhatIf },
+  { key: 'suppliers', label: 'Supplier Intel', icon: ShieldCheck, desc: 'Reliability, price wins and content quality for every supplier', el: Suppliers },
 ];
 const ACCOUNT = { key: 'account', label: 'Account', desc: 'Your profile, password and data', el: Account };
 const DEFAULTS = { config: { seed: 42, hotelsPerCity: 30, noise: 1, source: 'generated' }, threshold: 0.8, overrides: {} };
@@ -184,14 +194,19 @@ export default function Workspace() {
       <aside className="sidebar">
         <Logo to="/" />
         <button className="palette-btn" onClick={() => setPalette(true)} data-testid="palette-open"><Search size={14} /> Search or jump to… <span className="kbd">Ctrl K</span></button>
-        <div className="nav-label">Workspace</div>
+        <div className="nav-scroll">
         {PAGES.map((p) => (
-          <button key={p.key} className={`nav-btn ${page === p.key ? 'active' : ''}`} onClick={() => setPage(p.key)} data-testid={`nav-${p.key}`} aria-current={page === p.key ? 'page' : undefined}>
+          <Fragment key={p.key}>
+          {p.group && <div className="nav-label">{p.group}</div>}
+          <button className={`nav-btn ${page === p.key ? 'active' : ''}`} onClick={() => setPage(p.key)} data-testid={`nav-${p.key}`} aria-current={page === p.key ? 'page' : undefined}>
             {page === p.key && <motion.div layoutId="navpill" className="nav-pill" transition={{ type: 'spring', stiffness: 420, damping: 34 }} />}
             <p.icon size={17} /> {p.label}
             {p.key === 'review' && reviewed > 0 && <span className="count">{reviewed}</span>}
+            {p.key === 'radar' && resolved?.anomalies.length > 0 && <span className="count">{resolved.anomalies.length}</span>}
           </button>
+          </Fragment>
         ))}
+        </div>
         <div className="side-tools"><ThemeToggle label /></div>
         <UserMenu onNavigate={setPage} />
       </aside>
