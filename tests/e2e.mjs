@@ -28,7 +28,7 @@ const shot = async (name, fullPage = false) => { await new Promise((r) => setTim
 const pipelineDone = async () => { await page.waitForSelector(sel('page-' + page.url().split('/').pop()), { timeout: 30000 }); await page.waitForSelector(sel('progress'), { hidden: true, timeout: 30000 }); };
 let viewportWidth = 1440;
 const noOverflow = async (label) => { const o = (await page.evaluate(() => Math.max(document.documentElement.scrollWidth, document.body.scrollWidth))) - viewportWidth; assert.ok(o <= 1, `${label}: page scrolls sideways by ${o}px`);
-  const clipped = await page.evaluate((vw) => { const inScroller = (el) => { for (let e = el.parentElement; e; e = e.parentElement) { const ox = getComputedStyle(e).overflowX; if (ox === 'auto' || ox === 'scroll') return true; } return false; }; return [...document.querySelectorAll('main *')].filter((el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.right > vw + 1 && !inScroller(el); }).slice(0, 3).map((el) => el.tagName + '.' + String(el.className.baseVal ?? el.className).slice(0, 24)); }, viewportWidth);
+  const clipped = await page.evaluate((vw) => { const inScroller = (el) => { for (let e = el.parentElement; e; e = e.parentElement) { const ox = getComputedStyle(e).overflowX; if (ox === 'auto' || ox === 'scroll') return true; } return false; }; return [...document.querySelectorAll('main *')].filter((el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.right > vw + 1 && !inScroller(el) && !el.closest('.marquee') && getComputedStyle(el).pointerEvents !== 'none'; }).slice(0, 3).map((el) => el.tagName + '.' + String(el.className.baseVal ?? el.className).slice(0, 24)); }, viewportWidth);
   assert.deepEqual(clipped, [], `${label}: content runs past the right edge`); };
 const type = async (s, v) => { await page.focus(s); await page.keyboard.down('Control'); await page.keyboard.press('KeyA'); await page.keyboard.up('Control'); await page.keyboard.press('Backspace'); await page.type(s, v); };
 const user = { name: 'Asha Verma', email: `e2e-${Date.now()}@example.com`, password: 'Voyage-Hack-2026!' };
@@ -125,6 +125,47 @@ try {
     assert.equal(await page.$eval(sel('seed'), (el) => el.value), '2024');
     assert.equal(await text(`${sel('nav-review')} .count`), '1');
     assert.ok(!(await page.$$eval('.pair-grid', (els) => els.map((e) => e.innerText))).includes(reviewedPair), 'reviewed pair must not reappear');
+  });
+
+  await step('real-hotel data source is the default and can be switched', async () => {
+    await page.waitForSelector(sel('source-note'));
+    assert.match(await text(sel('source-note')), /real hotels/);
+    await page.click(sel('source-generated'));
+    await page.click(sel('run'));
+    await new Promise((r) => setTimeout(r, 300));
+    await pipelineDone();
+    assert.equal(await page.$(sel('source-note')), null, 'no real-data note in generated mode');
+    await page.click(sel('source-real'));
+    await page.click(sel('run'));
+    await new Promise((r) => setTimeout(r, 300));
+    await pipelineDone();
+    await page.waitForSelector(sel('source-note'));
+  });
+
+  await step('command palette (Ctrl+K) navigates', async () => {
+    await page.keyboard.down('Control'); await page.keyboard.press('KeyK'); await page.keyboard.up('Control');
+    await page.waitForSelector(sel('palette'));
+    await page.keyboard.type('supplier');
+    await shot('07b-palette');
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => location.pathname === '/app/suppliers');
+    await page.waitForSelector(sel('page-suppliers'));
+  });
+
+  await step('theme toggle switches to light and persists across reloads', async () => {
+    const theme = () => page.evaluate(() => document.documentElement.dataset.theme);
+    assert.equal(await theme(), 'dark');
+    await page.click(sel('theme-toggle'));
+    assert.equal(await theme(), 'light');
+    await shot('07c-light-suppliers');
+    await page.reload({ waitUntil: 'networkidle2' });
+    await pipelineDone();
+    assert.equal(await theme(), 'light');
+    await page.click(sel('nav-overview'));
+    await page.waitForSelector(sel('page-overview'));
+    await shot('07d-light-overview');
+    await page.click(sel('theme-toggle'));
+    assert.equal(await theme(), 'dark');
   });
 
   await step('account page: rename', async () => {

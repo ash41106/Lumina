@@ -15,9 +15,9 @@ function Waterfall({ edge, prior }) {
           <span><b>{it.label}</b><br /><span className="small dim">{it.lvl || ''}</span></span>
           <div className="wf-track"><div className="wf-axis" />
             <motion.div className="wf-bar" initial={{ width: 0 }} animate={{ width: `${(Math.abs(it.w) / max) * 50}%` }} transition={{ delay: k * 0.05, duration: 0.6 }}
-              style={{ [it.w >= 0 ? 'left' : 'right']: '50%', background: it.w >= 0 ? 'linear-gradient(90deg,#a5b4fc,#5b5bf6)' : 'linear-gradient(90deg,#f43f5e,#fda4af)' }} />
+              style={{ [it.w >= 0 ? 'left' : 'right']: '50%', background: it.w >= 0 ? 'linear-gradient(90deg,#7c7cff,#22d3ee)' : 'linear-gradient(90deg,#f43f5e,#fb7185)' }} />
           </div>
-          <span className="mono small" style={{ textAlign: 'right', color: it.w >= 0 ? '#4f46e5' : '#e11d48' }}>{it.w >= 0 ? '+' : ''}{it.w.toFixed(1)}</span>
+          <span className={'mono small ' + (it.w >= 0 ? 'wf-pos' : 'wf-neg')} style={{ textAlign: 'right' }}>{it.w >= 0 ? '+' : ''}{it.w.toFixed(1)}</span>
         </div>
       ))}
       <div className="row between small" style={{ marginTop: 8 }}><span className="dim">Σ log₂ Bayes factor = {edge.score.toFixed(1)}</span><b className="grad-text">P(match) = {pct(edge.prob, 2)}</b></div>
@@ -31,12 +31,12 @@ function MiniMap({ recs, golden }) {
   const S = 170;
   const P = (v) => S / 2 + (v / ext) * (S / 2);
   return (
-    <svg width={S} height={S} style={{ background: 'radial-gradient(circle,#eef2ff,#fff)', borderRadius: 14, border: '1px solid var(--line)' }}>
-      {[0.33, 0.66, 1].map((r) => <circle key={r} cx={S / 2} cy={S / 2} r={(r * S) / 2} fill="none" stroke="#e2e8f0" strokeDasharray="3 3" />)}
-      {pts.map((p, i) => <motion.circle key={i} cx={P(p.x)} cy={P(-p.y)} r={6} fill={SUPPLIER_BY_ID[p.s].color} stroke="white" strokeWidth={2} initial={{ scale: 0 }} animate={{ scale: 1 }} transition={{ delay: i * 0.08 }} />)}
-      <circle cx={S / 2} cy={S / 2} r={4} fill="#0f172a" />
-      <text x={6} y={S - 6} fontSize="10" fill="#64748b">±{fmt(ext)} m</text>
-    </svg>
+    <div className="radar"><svg width={S} height={S}>
+      {[0.33, 0.66, 1].map((r) => <circle key={r} cx={S / 2} cy={S / 2} r={(r * S) / 2} fill="none" className="svg-grid" strokeDasharray="3 3" />)}
+      {pts.map((p, i) => <motion.circle key={i} cx={P(p.x)} cy={P(-p.y)} r={6} fill={SUPPLIER_BY_ID[p.s].color} className="svg-ring" strokeWidth={2} initial={{ scale: 0 }} animate={{ scale: 1 }} transition={{ delay: i * 0.08 }} />)}
+      <circle cx={S / 2} cy={S / 2} r={4} className="svg-ink" />
+      <text className="svg-dim" x={6} y={S - 6} fontSize="10">±{fmt(ext)} m</text>
+    </svg></div>
   );
 }
 

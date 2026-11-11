@@ -66,9 +66,33 @@ function makeRooms(rng, stars) {
   return rooms;
 }
 
-function canonicalHotels(rng, perCity) {
+// A real hotel (scraped listing) becomes a canonical property. Its name, address, coordinates and phone are real;
+// star class, rooms, prices and content volume are simulated because the source does not carry them.
+function realCanonical(rng, city, r, id) {
+  const stars = rng.weighted([2, 3, 4, 5], [1, 3, 4, 2.5]);
+  const amen = rng.sample(AMENITIES, rng.int(4, 12));
+  const phone = (r.phone || '').replace(/\D/g, '');
+  return {
+    id, real: true, city: city.name, lat: r.lat, lng: r.lng, stars,
+    nameParts: r.name.replace(/[(),]/g, ' ').split(/\s+/).filter(Boolean).slice(0, 8),
+    addressFull: r.address || null, url: r.url || null,
+    phone: phone.length >= 9 ? phone.slice(0, 15) : String(city.cc) + rng.int(10000000, 99999999),
+    rating: Math.min(9.8, Math.max(5.5, 5.6 + stars * 0.7 + rng.normal() * 0.55)),
+    popularity: rng.next(), amenities: amen,
+    images: Array.from({ length: rng.int(10, 36) }, (_, i) => id + "-img" + i),
+    description: r.description || r.name + " is a property in " + city.name + ".",
+    rooms: makeRooms(rng, stars),
+  };
+}
+
+function canonicalHotels(rng, perCity, real) {
   const hotels = [];
   for (const city of CITIES) {
+    const pool = real?.[city.name];
+    if (pool?.length) {
+      for (const r of rng.sample(pool, perCity)) hotels.push(realCanonical(rng, city, r, "H" + (hotels.length + 1)));
+      continue;
+    }
     const used = new Set();
     let k = 0;
     while (k < perCity) {
@@ -127,14 +151,14 @@ function renderRoomName(rng, room, board, style) {
 }
 
 function renderHotel(rng, h, sup, noise, city, recId) {
-  const parts = [h.brand, h.core, ...h.type.split(' ')];
+  const parts = h.nameParts || [h.brand, h.core, ...h.type.split(' ')];
   let toks = parts.map((p) => (ABBR_OUT[p] && rng.chance(sup.abbr * noise) ? ABBR_OUT[p] : p));
   if (rng.chance(0.15)) toks = ['The', ...toks];
   if (rng.chance(sup.typo * noise * 2)) {
     const i = rng.int(0, toks.length - 1); toks[i] = typo(rng, toks[i]);
   }
   let name = toks.join(' ');
-  if (rng.chance(0.25)) name += rng.pick([' - ', ', ', ' ']) + h.city;
+  if (rng.chance(0.25) && !name.toLowerCase().includes(h.city.toLowerCase())) name += rng.pick([' - ', ', ', ' ']) + h.city;
   if (sup.upper) name = name.toUpperCase();
 
   let lat = h.lat, lng = h.lng;
@@ -145,10 +169,10 @@ function renderHotel(rng, h, sup, noise, city, recId) {
   }
 
   let address = null;
-  if (!rng.chance(0.08 * noise)) {
-    let st = h.street;
-    if (sup.addr === 'short') for (const [re, ab] of STREET_ABBR) st = st.replace(re, ab);
-    address = sup.addr === 'full' ? `${h.number} ${st}, ${h.city} ${h.postcode}` : `${h.number} ${st}`;
+  if (!rng.chance(0.08 * noise) && (!h.real || h.addressFull)) {
+    let st = h.real ? h.addressFull : h.street;
+    if (sup.addr === 'short') { for (const [re, ab] of STREET_ABBR) st = st.replace(re, ab); if (h.real) { const seg = st.split(','); st = /^s*d+w?s*$/.test(seg[0]) && seg[1] ? seg[0] + ',' + seg[1] : seg[0]; } }
+    address = h.real ? st : sup.addr === 'full' ? `${h.number} ${st}, ${h.city} ${h.postcode}` : `${h.number} ${st}`;
   }
   const phone = rng.chance(0.35 * (1 - sup.content) + 0.05) ? null
     : rng.pick([`+${h.phone}`, `00${h.phone}`, `+${h.phone.slice(0, h.phone.length - 8)} ${h.phone.slice(-8, -4)} ${h.phone.slice(-4)}`]);
@@ -248,9 +272,9 @@ function renderTour(rng, t, sup, noise, recId) {
 }
 
 // ---------------------------------------------------------------- world
-export function generateWorld({ seed, hotelsPerCity, noise }) {
+export function generateWorld({ seed, hotelsPerCity, noise, realHotels = null }) {
   const rng = makeRng(seed);
-  const hotels = canonicalHotels(rng, hotelsPerCity);
+  const hotels = canonicalHotels(rng, hotelsPerCity, realHotels);
   const records = [];
   for (const h of hotels) {
     const city = CITIES.find((c) => c.name === h.city);
@@ -279,5 +303,5 @@ export function generateWorld({ seed, hotelsPerCity, noise }) {
   // Hidden traveller preference used to simulate booking sessions for learning-to-rank.
   const hiddenPrefs = { value: rng.float(0.5, 1.5), stars: rng.float(0.2, 1), rating: rng.float(0.5, 1.4), flex: rng.float(0.2, 1.2), reliability: rng.float(0.3, 1), content: rng.float(0.1, 0.6), location: rng.float(0.2, 1), popularity: rng.float(0.1, 0.8) };
 
-  return { hotels, records, tours, tourRecords, history, hiddenPrefs, seed };
+  return { hotels, records, tours, tourRecords, history, hiddenPrefs, seed, realCount: hotels.filter((h) => h.real).length };
 }

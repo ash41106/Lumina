@@ -16,12 +16,12 @@ export const STAGES = [
 
 const tick = () => new Promise((r) => setTimeout(r, 30));
 
-export async function runPipeline(config, onProgress) {
+export async function runPipeline(config, onProgress, realHotels = null) {
   const t0 = performance.now();
   const step = async (i, frac = 0) => { onProgress?.({ stage: i, pct: Math.round(((i + frac) / STAGES.length) * 100), label: STAGES[i]?.label }); await tick(); };
 
   await step(0);
-  const world = generateWorld(config);
+  const world = generateWorld({ ...config, realHotels: config.source === 'real' ? realHotels : null });
   await step(1);
   const records = prepare(world.records);
   await step(2);

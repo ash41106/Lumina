@@ -49,7 +49,7 @@ export default function Rooms({ run, resolved }) {
                             <div className="price-cell">
                               <b className={isBest ? 'best' : ''} style={{ textDecoration: o.available ? 'none' : 'line-through' }}>${fmt(o.price)}</b>
                               <span className="small dim" style={{ maxWidth: 150, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{o.rawName}</span>
-                              <span className="small">{o.refundable ? <span className="best">Free cancel {o.freeCancelDays}d</span> : <span style={{ color: '#be123c' }}>Non-refundable</span>}</span>
+                              <span className="small">{o.refundable ? <span className="best">Free cancel {o.freeCancelDays}d</span> : <span className="bad-text">Non-refundable</span>}</span>
                             </div>
                           </td>
                         );

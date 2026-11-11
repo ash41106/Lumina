@@ -1,10 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Navigate, useNavigate, useParams } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
-import { BedDouble, Building2, Check, ChevronsUpDown, CloudOff, LayoutDashboard, ListOrdered, Loader2, LogOut, Play, Settings, ShieldCheck, Ticket, UserCheck } from 'lucide-react';
+import { BedDouble, Building2, Check, ChevronsUpDown, CloudOff, Database, Globe2, LayoutDashboard, ListOrdered, Loader2, LogOut, Moon, Play, Search, Settings, ShieldCheck, Ticket, UserCheck } from 'lucide-react';
 import { runPipeline, resolveEntities, supplierScorecards, STAGES } from './engine/pipeline.js';
 import { api, useAuth } from './auth';
+import { loadRealHotels } from './liveRun';
+import { ThemeToggle, useTheme } from './theme';
 import Logo from './components/Logo';
+import CommandPalette from './components/CommandPalette';
+import { fmt } from './components/ui';
 import Overview from './pages/Overview';
 import Hotels from './pages/Hotels';
 import Rooms from './pages/Rooms';
@@ -24,7 +28,8 @@ const PAGES = [
   { key: 'review', label: 'Review Queue', icon: UserCheck, desc: 'Decide only the pairs the model is unsure about', el: Review },
 ];
 const ACCOUNT = { key: 'account', label: 'Account', desc: 'Your profile, password and data', el: Account };
-const DEFAULTS = { config: { seed: 42, hotelsPerCity: 30, noise: 1 }, threshold: 0.8, overrides: {} };
+const DEFAULTS = { config: { seed: 42, hotelsPerCity: 30, noise: 1, source: 'generated' }, threshold: 0.8, overrides: {} };
+const SOURCES = [{ key: 'real', label: 'Real hotels', icon: Globe2 }, { key: 'generated', label: 'Generated', icon: Database }];
 
 function Progress({ progress, running }) {
   return (
@@ -81,7 +86,7 @@ function UserMenu({ onNavigate }) {
       <button className="user-btn" onClick={() => setOpen(!open)} aria-haspopup="menu" aria-expanded={open} data-testid="user-menu">
         <span className="user-av">{initials}</span>
         <span className="who"><b>{user.name}</b><span>{user.email}</span></span>
-        <ChevronsUpDown size={15} color="#9aa1b2" />
+        <ChevronsUpDown size={15} />
       </button>
     </div>
   );
@@ -90,23 +95,30 @@ function UserMenu({ onNavigate }) {
 export default function Workspace() {
   const { page } = useParams();
   const navigate = useNavigate();
+  const { logout } = useAuth();
+  const { toggle: toggleTheme } = useTheme();
   const setPage = useCallback((p) => navigate(`/app/${p}`), [navigate]);
   const [config, setConfig] = useState(null);
   const [draft, setDraft] = useState(DEFAULTS.config);
   const [threshold, setThreshold] = useState(DEFAULTS.threshold);
   const [overrides, setOverrides] = useState({});
+  const [real, setReal] = useState(undefined); // undefined = still loading, null = not available
   const [run, setRun] = useState(null);
   const [running, setRunning] = useState(true);
   const [progress, setProgress] = useState({ stage: 0, pct: 0, label: 'Loading your workspace…' });
   const [saveState, setSaveState] = useState('idle');
+  const [palette, setPalette] = useState(false);
   const lastSaved = useRef('');
 
-  // 1 · Load this user's saved workspace (or fall back to defaults).
+  // 1 · Load this user's saved workspace and the real-hotel dataset. New workspaces start on real hotels when available.
   useEffect(() => {
     let alive = true;
-    api('/workspace').then(({ data }) => data || DEFAULTS).catch(() => DEFAULTS).then((d) => {
+    Promise.all([api('/workspace').then(({ data }) => data).catch(() => null), loadRealHotels()]).then(([saved, realData]) => {
       if (!alive) return;
-      lastSaved.current = JSON.stringify(d);
+      const d = saved ? { ...saved, config: { ...DEFAULTS.config, ...saved.config } } : { ...DEFAULTS, config: { ...DEFAULTS.config, source: realData ? 'real' : 'generated' } };
+      if (!realData) d.config = { ...d.config, source: 'generated' };
+      lastSaved.current = saved ? JSON.stringify(d) : '';
+      setReal(realData);
       setDraft(d.config); setThreshold(d.threshold); setOverrides(d.overrides || {}); setConfig(d.config);
     });
     return () => { alive = false; };
@@ -117,9 +129,9 @@ export default function Workspace() {
     if (!config) return;
     let alive = true;
     setRunning(true);
-    runPipeline(config, (p) => alive && setProgress(p)).then((r) => { if (alive) { setRun(r); setTimeout(() => alive && setRunning(false), 400); } });
+    runPipeline(config, (p) => alive && setProgress(p), real?.cities).then((r) => { if (alive) { setRun(r); setTimeout(() => alive && setRunning(false), 400); } });
     return () => { alive = false; };
-  }, [config]);
+  }, [config, real]);
 
   // 3 · Autosave settings and review decisions to the account.
   useEffect(() => {
@@ -138,20 +150,40 @@ export default function Workspace() {
   // On small screens the nav is a horizontal strip: keep the current page's tab in view.
   useEffect(() => { document.querySelector('.nav-btn.active')?.scrollIntoView({ block: 'nearest', inline: 'center' }); }, [page]);
 
+  // Ctrl/⌘+K opens the command palette.
+  useEffect(() => {
+    const onKey = (e) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); setPalette((o) => !o); } };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  const dirty = JSON.stringify(draft) !== JSON.stringify(config);
+  const apply = useCallback((next) => { if (JSON.stringify(next) !== JSON.stringify(config)) setOverrides({}); setDraft(next); setConfig({ ...next }); }, [config]);
   const resolved = useMemo(() => (run ? resolveEntities(run, threshold, overrides) : null), [run, threshold, overrides]);
   const scorecards = useMemo(() => (run && resolved ? supplierScorecards(run, resolved.entities) : null), [run, resolved]);
+  const commands = useMemo(() => [
+    ...PAGES.map((p) => ({ id: p.key, label: p.label, hint: 'Page', icon: p.icon, run: () => setPage(p.key) })),
+    { id: 'run', label: 'Run pipeline again', hint: 'Action', icon: Play, run: () => config && apply(draft) },
+    { id: 'seed', label: 'Run with a random seed', hint: 'Action', icon: Play, run: () => config && apply({ ...draft, seed: Math.floor(Math.random() * 900000) + 1000 }) },
+    ...(real ? SOURCES.map((s) => ({ id: `src-${s.key}`, label: `Use ${s.label.toLowerCase()}`, hint: 'Data source', icon: s.icon, run: () => config && apply({ ...draft, source: s.key }) })) : []),
+    { id: 'theme', label: 'Switch light / dark theme', hint: 'Appearance', icon: Moon, run: toggleTheme },
+    { id: 'account', label: 'Account settings', hint: 'Page', icon: Settings, run: () => setPage('account') },
+    { id: 'logout', label: 'Sign out', hint: 'Account', icon: LogOut, run: logout },
+  ], [setPage, apply, draft, config, real, toggleTheme, logout]);
+
   const current = page === 'account' ? ACCOUNT : PAGES.find((p) => p.key === page);
   if (!current) return <Navigate to="/app/overview" replace />;
   const Page = current.el;
   const isAccount = page === 'account';
   const reviewed = Object.keys(overrides).length;
   const ctx = { run, resolved, scorecards, threshold, setThreshold, overrides, setOverrides, setPage };
-  const dirty = JSON.stringify(draft) !== JSON.stringify(config);
 
   return (
     <div className="app">
+      <CommandPalette open={palette} onClose={() => setPalette(false)} commands={commands} />
       <aside className="sidebar">
         <Logo to="/" />
+        <button className="palette-btn" onClick={() => setPalette(true)} data-testid="palette-open"><Search size={14} /> Search or jump to… <span className="kbd">Ctrl K</span></button>
         <div className="nav-label">Workspace</div>
         {PAGES.map((p) => (
           <button key={p.key} className={`nav-btn ${page === p.key ? 'active' : ''}`} onClick={() => setPage(p.key)} data-testid={`nav-${p.key}`} aria-current={page === p.key ? 'page' : undefined}>
@@ -160,14 +192,24 @@ export default function Workspace() {
             {p.key === 'review' && reviewed > 0 && <span className="count">{reviewed}</span>}
           </button>
         ))}
+        <div className="side-tools"><ThemeToggle label /></div>
         <UserMenu onNavigate={setPage} />
       </aside>
 
       <main className="main">
         <div className="topbar">
-          <div><h2>{current.label}</h2><p>{current.desc}</p></div>
+          <motion.div key={current.key} initial={{ opacity: 0, x: -14 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: 0.4 }}><h2>{current.label}</h2><p>{current.desc}</p></motion.div>
           {!isAccount && (
             <div className="controls">
+              <div className="ctrl">Data
+                <div className="seg" data-testid="source">
+                  {SOURCES.map((s) => (
+                    <button key={s.key} className={draft.source === s.key ? 'on' : ''} disabled={s.key === 'real' && !real} title={s.key === 'real' && !real ? 'Run tools/scrape_hotels.py to collect real hotels' : undefined} onClick={() => setDraft({ ...draft, source: s.key })} data-testid={`source-${s.key}`}>
+                      {draft.source === s.key && <motion.span layoutId="segpill" className="seg-pill" transition={{ type: 'spring', stiffness: 420, damping: 34 }} />}{s.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
               <label className="ctrl">Seed<SeedInput value={draft.seed} onChange={(seed) => setDraft({ ...draft, seed })} /></label>
               <label className="ctrl">Hotels / city · {draft.hotelsPerCity}<input type="range" min="10" max="60" value={draft.hotelsPerCity} onChange={(e) => setDraft({ ...draft, hotelsPerCity: Number(e.target.value) })} /></label>
               <label className="ctrl">Feed noise · {draft.noise.toFixed(1)}×<input type="range" min="0.2" max="2.5" step="0.1" value={draft.noise} onChange={(e) => setDraft({ ...draft, noise: Number(e.target.value) })} /></label>
@@ -176,14 +218,20 @@ export default function Workspace() {
                 {saveState === 'saved' && <><Check size={13} color="#10b981" /> Saved</>}
                 {saveState === 'error' && <><CloudOff size={13} color="#f43f5e" /> Not saved</>}
               </span>
-              <button className={`btn ${dirty ? 'accent' : 'primary'}`} disabled={running} onClick={() => { if (dirty) setOverrides({}); setConfig({ ...draft }); }} data-testid="run"><Play size={14} /> {dirty ? 'Run with new settings' : 'Run again'}</button>
+              <button className={`btn ${dirty ? 'accent' : 'primary'}`} disabled={running} onClick={() => apply(draft)} data-testid="run"><Play size={14} /> {dirty ? 'Run with new settings' : 'Run again'}</button>
             </div>
           )}
         </div>
         {!isAccount && <Progress progress={progress} running={running} />}
+        {!isAccount && run?.world.realCount > 0 && (
+          <motion.div className="source-note" data-testid="source-note" initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }}>
+            <Globe2 size={15} color="#22d3ee" />
+            <span><b>{fmt(run.world.realCount)} real hotels</b> from <a href={real?.sourceUrl} target="_blank" rel="noreferrer">Wikivoyage</a> ({real?.license}), collected with Scrapling. Names, addresses, coordinates and phones are real; star ratings, rooms, prices and the five supplier feeds are simulated around them.</span>
+          </motion.div>
+        )}
         {isAccount ? <Account /> : run && resolved && (
           <AnimatePresence mode="wait">
-            <motion.div key={page + JSON.stringify(run.config)} data-testid={`page-${page}`} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.28 }}>
+            <motion.div key={page + JSON.stringify(run.config)} data-testid={`page-${page}`} initial={{ opacity: 0, y: 14, filter: 'blur(6px)' }} animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }} exit={{ opacity: 0, y: -8, filter: 'blur(4px)' }} transition={{ duration: 0.32 }}>
               <Page {...ctx} />
             </motion.div>
           </AnimatePresence>

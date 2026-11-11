@@ -21,7 +21,7 @@ async function call(method, path, { body, cookie, headers } = {}) {
 }
 let n = 0;
 const newUser = () => ({ name: 'Test User', email: `user${++n}@example.com`, password: 'correct-horse-9' });
-const workspace = { config: { seed: 7, hotelsPerCity: 20, noise: 1.2 }, threshold: 0.85, overrides: { '3-9': 'yes', '4-11': 'no' } };
+const workspace = { config: { seed: 7, hotelsPerCity: 20, noise: 1.2, source: 'real' }, threshold: 0.85, overrides: { '3-9': 'yes', '4-11': 'no' } };
 
 test('signup creates an account and a secure session cookie', async () => {
   const u = newUser();
@@ -87,6 +87,7 @@ test('workspace validation rejects malformed data', async () => {
   assert.equal((await put({ ...workspace, config: { seed: 1.5, hotelsPerCity: 20, noise: 1 } })).status, 400);
   assert.equal((await put({ ...workspace, config: { seed: 1, hotelsPerCity: 9999, noise: 1 } })).status, 400);
   assert.equal((await put({ ...workspace, overrides: { 'x-y': 'yes' } })).status, 400);
+  assert.equal((await put({ ...workspace, config: { ...workspace.config, source: 'elsewhere' } })).status, 400);
   assert.equal((await put({ ...workspace, overrides: { '1-2': 'maybe' } })).status, 400);
   assert.equal((await put(null)).status, 400);
 });

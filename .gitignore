@@ -2,3 +2,5 @@ node_modules
 dist
 server/data
 tests/screenshots
+tools/.venv
+__pycache__

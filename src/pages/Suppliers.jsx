@@ -9,15 +9,15 @@ export default function Suppliers({ scorecards }) {
         <h3>Bayesian booking reliability</h3>
         <p className="sub">Each supplier's confirmed bookings out of all attempts, with a 90% credible interval (Beta posterior). Suppliers with fewer bookings get wider bands, so we avoid over-trusting small samples.</p>
         <svg width="100%" height={ranked.length * 40 + 30} viewBox={`0 0 700 ${ranked.length * 40 + 30}`} preserveAspectRatio="none">
-          {[0.6, 0.7, 0.8, 0.9, 1].map((t) => { const x = 150 + ((t - 0.6) / 0.4) * 520; return <g key={t}><line x1={x} x2={x} y1={0} y2={ranked.length * 40} stroke="#eef0f8" /><text x={x} y={ranked.length * 40 + 18} textAnchor="middle" fontSize="11" fill="#94a3b8">{pct(t, 0)}</text></g>; })}
+          {[0.6, 0.7, 0.8, 0.9, 1].map((t) => { const x = 150 + ((t - 0.6) / 0.4) * 520; return <g key={t}><line x1={x} x2={x} y1={0} y2={ranked.length * 40} className="svg-grid" /><text x={x} y={ranked.length * 40 + 18} textAnchor="middle" fontSize="11" className="svg-dim">{pct(t, 0)}</text></g>; })}
           {ranked.map((s, i) => {
             const X = (v) => 150 + ((Math.max(0.6, v) - 0.6) / 0.4) * 520;
             const y = i * 40 + 20;
             return (
               <g key={s.id}>
-                <text x={0} y={y} dy="0.35em" fontSize="13" fontWeight="600" fill="#334155">{s.name}</text>
+                <text x={0} y={y} dy="0.35em" fontSize="13" fontWeight="600" className="svg-ink">{s.name}</text>
                 <motion.rect x={X(s.hist.lo)} y={y - 6} height={12} rx={6} fill={`${s.color}33`} initial={{ width: 0 }} animate={{ width: X(s.hist.hi) - X(s.hist.lo) }} transition={{ duration: 0.8, delay: i * 0.08 }} />
-                <motion.circle cx={X(s.hist.mean)} cy={y} r={7} fill={s.color} stroke="white" strokeWidth={2.5} initial={{ scale: 0 }} animate={{ scale: 1 }} transition={{ delay: 0.4 + i * 0.08 }} />
+                <motion.circle cx={X(s.hist.mean)} cy={y} r={7} fill={s.color} className="svg-ring" strokeWidth={2.5} initial={{ scale: 0 }} animate={{ scale: 1 }} transition={{ delay: 0.4 + i * 0.08 }} />
               </g>
             );
           })}

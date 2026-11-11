@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { MotionConfig } from 'framer-motion';
 import { AuthProvider, GuestOnly, Protected } from './auth';
+import Ambient from './components/Ambient';
 import Landing from './pages/Landing';
 import AuthPage from './pages/AuthPage';
 import Workspace from './Workspace';
@@ -13,6 +14,7 @@ createRoot(document.getElementById('root')).render(
     <MotionConfig reducedMotion="user">
       <BrowserRouter>
         <AuthProvider>
+          <Ambient />
           <Routes>
             <Route path="/" element={<Landing />} />
             <Route path="/login" element={<GuestOnly><AuthPage mode="login" /></GuestOnly>} />

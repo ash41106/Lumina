@@ -166,3 +166,27 @@ test('supplier scorecards recover the hidden reliability ordering', async () => 
   const best = [...cards].sort((a, b) => b.hist.mean - a.hist.mean)[0];
   assert.equal(best.id, 'atlas');
 });
+
+test('real hotels collected by the scraper are used as-is and still resolve accurately', async (t) => {
+  const { existsSync, readFileSync } = await import('node:fs');
+  const file = new URL('../public/data/real-hotels.json', import.meta.url);
+  if (!existsSync(file)) return t.skip('run tools/scrape_hotels.py to create the dataset');
+  const data = JSON.parse(readFileSync(file, 'utf8'));
+  const total = Object.values(data.cities).reduce((s, c) => s + c.length, 0);
+  assert.ok(total >= 100, `only ${total} real hotels`);
+  for (const list of Object.values(data.cities)) for (const h of list) {
+    assert.ok(h.name && Number.isFinite(h.lat) && Number.isFinite(h.lng), `bad listing ${JSON.stringify(h).slice(0, 80)}`);
+    assert.ok(Math.abs(h.lat) <= 90 && Math.abs(h.lng) <= 180);
+  }
+  const realNames = new Set(Object.values(data.cities).flat().map((h) => h.name));
+  for (const seed of [42, 7]) {
+    const run = await runPipeline(cfg({ seed, hotelsPerCity: 30, source: 'real' }), null, data.cities);
+    assert.equal(run.world.realCount, run.world.hotels.length, 'every canonical hotel comes from the dataset');
+    assert.ok(run.records.some((r) => realNames.has(r.name)), 'some supplier listings carry the untouched real name');
+    const { metrics } = resolveEntities(run, 0.8, {});
+    assert.ok(metrics.precision >= 0.98, `seed ${seed} precision ${metrics.precision}`);
+    assert.ok(metrics.recall >= 0.95, `seed ${seed} recall ${metrics.recall}`);
+  }
+  const generated = await runPipeline(cfg({ source: 'generated' }), null, data.cities);
+  assert.equal(generated.world.realCount, 0, 'generated mode ignores the dataset');
+});

@@ -30,15 +30,37 @@ Then open http://localhost:5173. On Windows you can double-click `run.bat` inste
 
 ## Data
 
-There is no stored dataset. Every run generates supplier feeds from a seed: five suppliers with different naming styles, typos, abbreviations, wrong coordinates, missing fields and duplicates. The generator's true answers are used only to score accuracy; the matchers never read them (there is a test for this).
+The workspace has two data sources, switched from the top bar:
 
-These are generated feeds, not real supplier data. Accuracy on real feeds will be lower, especially for room parsing.
+- **Real hotels** (default). 678 real hotels across 10 cities from [Wikivoyage](https://en.wikivoyage.org) (CC BY-SA 4.0), stored in `public/data/real-hotels.json`. Names, addresses, coordinates and phone numbers are real. Star ratings, rooms, prices and the five supplier feeds are simulated around them.
+- **Generated.** Everything is generated from a seed, hotels included.
+
+In both modes the five supplier feeds are simulated: different naming styles, typos, abbreviations, wrong coordinates, missing fields and duplicates. The generator's true answers are used only to score accuracy; the matchers never read them (there is a test for this).
+
+These are not real supplier feeds. Accuracy on real feeds will be lower, especially for room parsing.
+
+To refresh the real-hotel file (optional, needs Python):
+
+```bash
+python -m venv tools/.venv
+tools/.venv/Scripts/python -m pip install "scrapling[fetchers]"
+tools/.venv/Scripts/python tools/scrape_hotels.py
+```
+
+The scraper sends one request at a time with a pause between requests and an honest User-Agent.
+
+## Interface
+
+- Light and dark theme, remembered per browser.
+- Command palette: press `Ctrl+K` (or `⌘K`) to jump to a page, rerun the pipeline, switch data source or theme.
 
 ## Accounts
 
 Sign-up, sign-in, sign-out, change password and delete account. Passwords are hashed with scrypt, sessions use an HttpOnly cookie, and failed logins are throttled. Each account's settings and review decisions are saved in a local SQLite file at `server/data/lumina.db`.
 
 Not included: password reset by email and email verification.
+
+With the app running, `node tools/create-user.mjs <email> <password> "Full Name"` creates a login from the command line.
 
 ## Tests
 
@@ -54,4 +76,6 @@ src/engine/     matching, room parsing, tours, ranking, data generator
 src/pages/      landing, auth, and the workspace pages
 server/         accounts + workspace API (Node, built-in SQLite)
 tests/          engine, API and browser tests
+tools/          real-hotel scraper, command-line user creation
+public/data/    real-hotel dataset
 ```

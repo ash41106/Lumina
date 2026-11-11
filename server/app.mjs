@@ -41,7 +41,8 @@ function validateWorkspace(d) {
   const entries = Object.entries(ov);
   if (entries.length > 5000) throw new HttpError(400, 'Too many review decisions');
   for (const [k, v] of entries) if (!/^\d+-\d+$/.test(k) || (v !== 'yes' && v !== 'no')) throw new HttpError(400, 'Invalid review decision');
-  return { config: { seed: c.seed, hotelsPerCity: c.hotelsPerCity, noise: c.noise }, threshold: d.threshold, overrides: ov };
+  if (c.source !== undefined && c.source !== 'generated' && c.source !== 'real') throw new HttpError(400, 'Invalid data source');
+  return { config: { seed: c.seed, hotelsPerCity: c.hotelsPerCity, noise: c.noise, source: c.source || 'generated' }, threshold: d.threshold, overrides: ov };
 }
 
 export function createApp({ dbPath = ':memory:', secureCookies = false } = {}) {

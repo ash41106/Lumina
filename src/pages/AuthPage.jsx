@@ -6,6 +6,7 @@ import Logo from '../components/Logo';
 import { Counter } from '../components/ui';
 import { useAuth } from '../auth';
 import { useLiveRun } from '../liveRun';
+import { ThemeToggle } from '../theme';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
@@ -15,7 +16,7 @@ export function passwordStrength(p) {
   if (p.length >= 12) s++;
   if (/[a-z]/.test(p) && /[A-Z]/.test(p)) s++;
   if (/\d/.test(p) && /[^A-Za-z0-9]/.test(p)) s++;
-  return { score: s, label: ['Too short', 'Weak', 'Fair', 'Good', 'Strong'][s], color: ['#e9e9e3', '#f43f5e', '#f59e0b', '#84cc16', '#10b981'][s] };
+  return { score: s, label: ['Too short', 'Weak', 'Fair', 'Good', 'Strong'][s], color: ['var(--line)', '#f43f5e', '#f59e0b', '#84cc16', '#10b981'][s] };
 }
 
 export function PasswordField({ id, label, value, onChange, error, autoComplete, meter }) {
@@ -73,7 +74,7 @@ export default function AuthPage({ mode }) {
   return (
     <div className="auth">
       <div className="auth-main">
-        <Logo />
+        <div className="auth-top"><Logo /><ThemeToggle /></div>
         <motion.form key={mode} className="auth-form" onSubmit={submit} noValidate initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1] }}>
           <h1>{isSignup ? 'Create your workspace' : 'Welcome back'}</h1>
           <p className="sub">{isSignup ? 'Your settings and review decisions are saved to your account.' : 'Sign in to pick up where you left off.'}</p>
