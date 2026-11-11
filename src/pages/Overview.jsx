@@ -6,6 +6,7 @@ import { SUPPLIERS } from '../engine/generator';
 
 export default function Overview({ run, resolved, scorecards, threshold, setPage }) {
   const { metrics, entities } = resolved;
+  const live = run.live;
   const multi = entities.filter((e) => e.suppliers.length > 1);
   const savings = useMemo(() => {
     const s = multi.filter((e) => e.leadOffers.length > 1).map((e) => {
@@ -26,7 +27,9 @@ export default function Overview({ run, resolved, scorecards, threshold, setPage
         <div className="orb" style={{ width: 300, height: 300, right: -80, top: -120 }} />
         <div className="orb" style={{ width: 180, height: 180, right: 160, bottom: -110 }} />
         <h2>One catalogue. Every supplier. Zero duplicates.</h2>
-        <p>Lumina ingested {SUPPLIERS.length} noisy supplier feeds and merged them into one clean catalogue in <b>{fmt(run.ms)} ms</b>. It learned how to match listings on its own (no labelled data), mapped every room type to a standard format, and kept tour packages with different inclusions as separate variants.</p>
+        <p>{live
+          ? <>Lumina read {SUPPLIERS.length} live sources ({SUPPLIERS.map((s) => s.name).join(', ')}) and merged them into one catalogue in <b>{fmt(run.ms)} ms</b>. It learned how to match listings on its own, with no labelled data. Accuracy below is measured on the listings that carry an independent Wikidata cross-reference, which the matcher never sees.</>
+          : <>Lumina ingested {SUPPLIERS.length} noisy supplier feeds and merged them into one clean catalogue in <b>{fmt(run.ms)} ms</b>. It learned how to match listings on its own (no labelled data), mapped every room type to a standard format, and kept tour packages with different inclusions as separate variants.</>}</p>
         <div className="funnel">
           <div className="step"><b><Counter value={run.records.length} /></b><span>raw hotel listings</span></div>
           <ArrowRight size={18} />
@@ -39,9 +42,11 @@ export default function Overview({ run, resolved, scorecards, threshold, setPage
       </motion.div>
 
       <div className="grid g4">
-        <Kpi icon={Target} label="Match F1" value={metrics.f1 * 100} decimals={1} suffix="%" hint={`P ${pct(metrics.precision)} · R ${pct(metrics.recall)}`} delay={0.05} />
+        <Kpi icon={Target} label={live ? 'Match F1 on cross-referenced listings' : 'Match F1'} value={metrics.f1 * 100} decimals={1} suffix="%" hint={live ? `P ${pct(metrics.precision)} · R ${pct(metrics.recall)} · ${fmt(metrics.labelled)} listings with a known identity` : `P ${pct(metrics.precision)} · R ${pct(metrics.recall)}`} delay={0.05} />
         <Kpi icon={Layers} label="Duplicates collapsed" value={run.records.length - entities.length} hint={`${pct(1 - entities.length / run.records.length)} listing reduction`} color="#8b5cf6" delay={0.1} />
-        <Kpi icon={TrendingDown} label="Avg price spread found" value={savings * 100} decimals={1} suffix="%" hint="Same hotel, cheapest vs priciest supplier" color="#10b981" delay={0.15} />
+        {live && !run.roomAcc.total
+          ? <Kpi icon={TrendingDown} label="Hotels confirmed by 2+ sources" value={multi.length} hint={`${pct(multi.length / (entities.length || 1), 0)} of the catalogue`} color="#10b981" delay={0.15} />
+          : <Kpi icon={TrendingDown} label="Avg price spread found" value={savings * 100} decimals={1} suffix="%" hint="Same hotel, cheapest vs priciest supplier" color="#10b981" delay={0.15} />}
         <Kpi icon={Images} label="Content uplift" value={uplift * 100} decimals={0} suffix="%" hint="Merged listing vs best single supplier" color="#f59e0b" delay={0.2} />
       </div>
 
@@ -62,13 +67,18 @@ export default function Overview({ run, resolved, scorecards, threshold, setPage
         <Card className="hover-lift" delay={0.2} onClick={() => setPage('rooms')} style={{ cursor: 'pointer' }}>
           <h3><BedDouble size={16} color="#06b6d4" /> Room mapping</h3>
           <p className="sub">{fmt(run.roomAcc.total)} supplier room offers parsed into class · bed · view · board</p>
-          <div className="gauge-wrap"><Ring value={run.roomAcc.roomAcc} /><div className="small dim">Room-type accuracy<br /><b className="best">{pct(run.roomAcc.boardAcc)}</b> board-basis accuracy</div></div>
+          {run.roomAcc.labelled
+            ? <div className="gauge-wrap"><Ring value={run.roomAcc.roomAcc} /><div className="small dim">Room-type accuracy<br /><b className="best">{pct(run.roomAcc.boardAcc)}</b> board-basis accuracy</div></div>
+            : run.roomAcc.total
+              ? <div className="gauge-wrap"><Ring value={run.roomAcc.confidence} /><div className="small dim">Average parse confidence<br />Live offers carry no answer key</div></div>
+              : <div className="small dim" style={{ lineHeight: 1.6 }}>No room offers yet. Rooms and rates arrive once a pricing supplier is connected on the Data Sources page.</div>}
         </Card>
         <Card className="hover-lift" delay={0.25} onClick={() => setPage('tours')} style={{ cursor: 'pointer' }}>
           <h3><Ticket size={16} color="#ec4899" /> Sightseeing</h3>
           <p className="sub">{run.world.tourRecords.length} listings → {run.tours.attractions.length} attractions → {variants} distinct packages</p>
           <Bar label="Attraction F1" value={run.tourEval.attr.f1} text={pct(run.tourEval.attr.f1)} color="#ec4899" />
-          <Bar label="Package F1" value={run.tourEval.prod.f1} text={pct(run.tourEval.prod.f1)} color="#8b5cf6" delay={0.1} />
+          {run.tourEval.prod.measurable && <Bar label="Package F1" value={run.tourEval.prod.f1} text={pct(run.tourEval.prod.f1)} color="#8b5cf6" delay={0.1} />}
+          {live && <div className="small dim" style={{ marginTop: 6 }}>Measured on {fmt(run.tourEval.attr.labelled)} cross-referenced listings</div>}
         </Card>
         <Card className="hover-lift" delay={0.3} onClick={() => setPage('suppliers')} style={{ cursor: 'pointer' }}>
           <h3>Supplier contribution</h3>

@@ -19,24 +19,58 @@ function Inclusions({ inc }) {
   return <div className="tag-list">{items.map(([I, l, c]) => <span key={l} className={`chip ${c}`}><I size={11} />{l}</span>)}</div>;
 }
 
+function LiveAttractions({ atts }) {
+  const merged = atts.filter((a) => a.suppliers > 1).length;
+  return (
+    <>
+      <Card>
+        <h3>Attractions matched across sources</h3>
+        <p className="sub" style={{ marginBottom: 0, lineHeight: 1.65 }}>{fmt(atts.reduce((a, x) => a + x.members.length, 0))} live listings became {fmt(atts.length)} attractions; {fmt(merged)} are confirmed by two or more sources. These sources publish places, not bookable packages, so there are no prices or inclusions to compare yet. Package comparison and ranking switch on when an activities supplier is connected on the Data Sources page.</p>
+      </Card>
+      <div className="grid g3" data-testid="live-attractions">
+        {atts.slice(0, 60).map((a, i) => {
+          const img = a.members.map((x) => x.r.images?.[0]).find(Boolean);
+          const desc = a.members.map((x) => x.r.description).sort((x, y) => y.length - x.length)[0];
+          const hours = a.members.map((x) => x.r.hours).find(Boolean);
+          const note = a.members.map((x) => x.r.priceNote).find(Boolean);
+          return (
+            <Card key={a.id} delay={Math.min(i, 12) * 0.03} className="hover-lift">
+              {img && <img src={img} alt={a.name} loading="lazy" style={{ width: '100%', height: 140, objectFit: 'cover', borderRadius: 10, marginBottom: 10 }} />}
+              <div className="row between" style={{ alignItems: 'flex-start', gap: 8 }}><h3 style={{ margin: 0 }}>{a.name}</h3><span className="chip brand" style={{ flexShrink: 0 }}>{a.members.length} listing{a.members.length > 1 ? 's' : ''}</span></div>
+              <div className="row wrap" style={{ gap: 6, margin: '8px 0' }}>{[...new Set(a.members.map((x) => x.r.supplier))].map((id) => <SupplierChip key={id} id={id} />)}</div>
+              {desc && <p className="small" style={{ lineHeight: 1.55, color: 'var(--ink2)', margin: '0 0 6px' }}>{desc.length > 220 ? `${desc.slice(0, 220)}…` : desc}</p>}
+              {(hours || note) && <div className="small dim">{[hours && `Open: ${hours}`, note && `Guide price: ${note}`].filter(Boolean).join(' · ')}</div>}
+              {a.members.length > 1 && <div className="small dim" style={{ marginTop: 6 }}>Listed as: {[...new Set(a.members.map((x) => x.r.title))].slice(0, 4).join(' · ')}</div>}
+            </Card>
+          );
+        })}
+      </div>
+      {atts.length > 60 && <div className="small dim">Showing the 60 attractions with the most listings, of {fmt(atts.length)}.</div>}
+    </>
+  );
+}
+
 export default function Tours({ run }) {
-  const [city, setCity] = useState(CITIES[0].name);
+  const [city, setCity] = useState(CITIES[0]?.name);
   const atts = run.tours.attractions.filter((a) => a.city === city).sort((a, b) => b.members.length - a.members.length);
   const [persona, setPersona] = useState('Balanced');
-  const ranked = useMemo(() => rankExperiences(run.tours.attractions, city, run.reliability, TOUR_PERSONAS[persona]), [run, city, persona]);
-  const nlpShare =run.tours.parsed.filter((x) => x.p.source === 'nlp').length / run.tours.parsed.length;
+  const priced = run.tours.attractions.some((a) => a.priced);
+  const ranked = useMemo(() => (priced ? rankExperiences(run.tours.attractions.filter((a) => a.priced), city, run.reliability, TOUR_PERSONAS[persona]) : []), [run, city, persona, priced]);
+  const nlpShare = run.tours.parsed.length ? run.tours.parsed.filter((x) => x.p.source === 'nlp').length / run.tours.parsed.length : 0;
+  const ev = run.tourEval;
   return (
     <div className="grid" style={{ gap: 16 }}>
       <div className="grid g4">
-        <Card><div className="small dim">Attraction match F1</div><div style={{ fontSize: 26, fontWeight: 800 }}>{pct(run.tourEval.attr.f1)}</div></Card>
-        <Card delay={0.05}><div className="small dim">Package (variant) F1</div><div style={{ fontSize: 26, fontWeight: 800 }}>{pct(run.tourEval.prod.f1)}</div></Card>
-        <Card delay={0.1}><div className="small dim">Inclusions read from free text</div><div style={{ fontSize: 26, fontWeight: 800 }}>{pct(nlpShare, 0)}</div><div className="small dim">listings with no structured fields</div></Card>
+        <Card><div className="small dim">Attraction match F1</div><div style={{ fontSize: 26, fontWeight: 800 }}>{ev.attr.measurable ? pct(ev.attr.f1) : '—'}</div>{run.live && <div className="small dim">on {fmt(ev.attr.labelled)} cross-referenced listings</div>}</Card>
+        <Card delay={0.05}><div className="small dim">{priced ? 'Package (variant) F1' : 'Confirmed by 2+ sources'}</div><div style={{ fontSize: 26, fontWeight: 800 }}>{priced ? (ev.prod.measurable ? pct(ev.prod.f1) : '—') : fmt(run.tours.attractions.filter((a) => a.suppliers > 1).length)}</div></Card>
+        <Card delay={0.1}><div className="small dim">{priced ? 'Inclusions read from free text' : 'Attractions with a photo'}</div><div style={{ fontSize: 26, fontWeight: 800 }}>{priced ? pct(nlpShare, 0) : fmt(run.tours.attractions.filter((a) => a.members.some((x) => x.r.images?.length)).length)}</div>{priced && <div className="small dim">listings with no structured fields</div>}</Card>
         <Card delay={0.15}><div className="small dim">Listings → packages</div><div style={{ fontSize: 26, fontWeight: 800 }}>{run.world.tourRecords.length} → {run.tours.attractions.reduce((a, x) => a + x.variants.length, 0)}</div></Card>
       </div>
       <div className="toolbar">
         {CITIES.map((c) => <button key={c.name} className={`persona ${city === c.name ? 'on' : ''}`} onClick={() => setCity(c.name)}>{c.name}</button>)}
       </div>
-      <Card>
+      {!priced && <LiveAttractions atts={atts} />}
+      {priced && <Card>
         <div className="row between wrap" style={{ gap: 10 }}>
           <div><h3><ListOrdered size={16} /> Listing page for {city}</h3><p className="sub" style={{ marginBottom: 0 }}>One card per attraction. Each shows the package Lumina recommends for this traveller type, chosen on price after inclusions, rating, review volume, cancellation and supplier reliability.</p></div>
           <div className="row wrap" style={{ gap: 6 }}>{Object.keys(TOUR_PERSONAS).map((p) => <button key={p} className={`persona ${persona === p ? 'on' : ''}`} onClick={() => setPersona(p)} data-testid={`tour-persona-${p.split(' ')[0].toLowerCase()}`}>{p}</button>)}</div>
@@ -48,7 +82,7 @@ export default function Tours({ run }) {
               <div style={{ minWidth: 0 }}>
                 <div style={{ fontWeight: 700, fontSize: 14 }}>{x.attraction.name}</div>
                 <div className="small dim row wrap" style={{ gap: 10, margin: '3px 0 6px' }}>
-                  <span className="row" style={{ gap: 4 }}><Star size={12} />{x.pick.variant.rating.toFixed(2)} · {fmt(x.pick.variant.reviews)} reviews</span>
+                  <span className="row" style={{ gap: 4 }}><Star size={12} />{(x.pick.variant.rating ?? 0).toFixed(2)} · {fmt(x.pick.variant.reviews)} reviews</span>
                   {x.pick.variant.duration && <span className="row" style={{ gap: 4 }}><Clock size={12} />{x.pick.variant.duration}h</span>}
                   <span>{x.options} package{x.options > 1 ? 's' : ''} · from ${fmt(x.from)}</span>
                 </div>
@@ -62,9 +96,9 @@ export default function Tours({ run }) {
             </motion.div>
           ))}
         </div>
-      </Card>
-      <div className="grid g2">
-        {atts.map((a, ai) => (
+      </Card>}
+      {priced && <div className="grid g2">
+        {atts.filter((a) => a.priced).map((a, ai) => (
           <Card key={a.id} delay={ai * 0.05}>
             <div className="row between"><h3>{a.name}</h3><span className="chip brand">{a.members.length} listings · {a.suppliers} suppliers</span></div>
             <p className="sub">{a.variants.length} distinct package{a.variants.length > 1 ? 's' : ''}. Prices are compared after subtracting the value of each package's inclusions.</p>
@@ -78,7 +112,7 @@ export default function Tours({ run }) {
                   </div>
                   <div className="row small dim wrap" style={{ gap: 12, margin: '8px 0' }}>
                     {v.duration && <span className="row" style={{ gap: 4 }}><Clock size={12} />{v.duration}h</span>}
-                    <span className="row" style={{ gap: 4 }}><Star size={12} />{v.rating.toFixed(2)} · {fmt(v.reviews)} reviews (merged)</span>
+                    <span className="row" style={{ gap: 4 }}><Star size={12} />{(v.rating ?? 0).toFixed(2)} · {fmt(v.reviews)} reviews (merged)</span>
                     <Cancel v={v} />
                   </div>
                   {v.diff.length > 0 && <div className="tag-list" style={{ marginBottom: 8 }}>{v.diff.map((d) => <span key={d} className="chip rose">{d}</span>)}</div>}
@@ -90,7 +124,7 @@ export default function Tours({ run }) {
             </div>
           </Card>
         ))}
-      </div>
+      </div>}
     </div>
   );
 }

@@ -50,7 +50,8 @@ export function simulateRouting(entities, reliability, seed, { sessions = 4000, 
     const product = rng.pick(products);
     const sell = product.offers[0].price * (1 + markup);
     const ok = {};
-    SUPPLIERS.forEach((s) => (ok[s.id] = rng.chance(s.reliability)));
+    // Simulated suppliers carry a hidden true rate. Live suppliers do not, so outcomes are drawn from the measured estimate.
+    SUPPLIERS.forEach((s) => (ok[s.id] = rng.chance(s.reliability ?? reliability[s.id] ?? 0.8)));
     const stays = [rng.chance(1 - abandon), rng.chance(1 - abandon)]; // does the customer wait for a retry?
     const plan = routePlan(product, reliability, { markup, tolerance, retain });
 

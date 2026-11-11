@@ -43,7 +43,8 @@ function validateWorkspace(d) {
   if (entries.length > 5000) throw new HttpError(400, 'Too many review decisions');
   for (const [k, v] of entries) if (!/^\d+-\d+$/.test(k) || (v !== 'yes' && v !== 'no')) throw new HttpError(400, 'Invalid review decision');
   if (c.source !== undefined && c.source !== 'generated' && c.source !== 'real' && c.source !== 'live') throw new HttpError(400, 'Invalid data source');
-  return { config: { seed: c.seed, hotelsPerCity: c.hotelsPerCity, noise: c.noise, source: c.source || 'generated' }, threshold: d.threshold, overrides: ov };
+  if (c.catalogueVersion !== undefined && !(Number.isInteger(c.catalogueVersion) && c.catalogueVersion >= 0)) throw new HttpError(400, 'Invalid catalogue version');
+  return { config: { seed: c.seed, hotelsPerCity: c.hotelsPerCity, noise: c.noise, source: c.source || 'generated', ...(c.catalogueVersion !== undefined ? { catalogueVersion: c.catalogueVersion } : {}) }, threshold: d.threshold, overrides: ov };
 }
 
 export function createApp({ dbPath = ':memory:', secureCookies = false, feeds: feedOptions = {} } = {}) {

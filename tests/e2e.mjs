@@ -17,8 +17,9 @@ const page = await browser.newPage();
 await page.setViewport({ width: 1440, height: 900 });
 const problems = [];
 page.on('pageerror', (e) => problems.push(`pageerror: ${e.message}`));
-page.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource.*(401|403|409|429)/.test(m.text())) problems.push(`console: ${m.text()}`); });
-page.on('requestfailed', (r) => { if (!r.url().includes('fonts.g')) problems.push(`requestfailed: ${r.url()}`); });
+page.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource.*(401|403|404|409|429|net::ERR_)/.test(m.text())) problems.push(`console: ${m.text()}`); });
+// Network-level failures are reported by 'requestfailed' below with their URL (third-party photo hosts excluded).
+page.on('requestfailed', (r) => { if (!/fonts.g|wikimedia.org/.test(r.url())) problems.push(`requestfailed: ${r.url()}`); });
 
 const steps = [];
 const step = async (name, fn) => { const t = Date.now(); try { await fn(); steps.push(`  ✔ ${name} (${Date.now() - t} ms)`); } catch (e) { steps.push(`  ✖ ${name}\n      ${e.message}`); await page.screenshot({ path: join(shots, 'FAILED.png') }).catch(() => {}); throw e; } };
@@ -96,6 +97,41 @@ try {
     assert.equal(await page.evaluate(() => document.cookie.includes('lumina_session')), false, 'session cookie must not be readable by scripts');
     await shot('05-overview');
   });
+
+  // Live-data steps run when the server already holds at least one fetched city (npm run ingest -- "Dubai").
+  const liveAvailable = await fetch(`${BASE}/api/feeds/catalogue`).then((r) => r.json()).then((c) => c.records.length > 0).catch(() => false);
+  if (!liveAvailable) steps.push('  – live-data steps skipped: no city has been fetched on this server');
+  if (liveAvailable) {
+    await step('live data is the default for a new workspace', async () => {
+      await page.waitForSelector(`${sel('source-note')}[data-source="live"]`, { timeout: 60000 });
+      assert.match(await text(sel('source-note')), /Live data\..*OpenStreetMap/s);
+      assert.equal(await page.$(sel('seed')), null, 'no seed or noise controls on real data');
+      assert.match(await text(sel('page-overview')), /cross-referenced listings/);
+      await shot('05a-live-overview');
+    });
+    for (const [key, expect] of [['sources', /Connected sources/], ['hotels', /Golden record/], ['tours', /Attractions matched across sources/], ['live', /Arrival log/], ['review', /Session impact/], ['suppliers', /Booking reliability/]]) {
+      await step(`live page: ${key}`, async () => {
+        await page.click(sel(`nav-${key}`));
+        await page.waitForSelector(sel(`page-${key}`));
+        await page.waitForFunction((q, re) => new RegExp(re).test(document.querySelector(q)?.innerText || ''), { timeout: 30000 }, sel(`page-${key}`), expect.source);
+        await noOverflow(`live ${key}`);
+        await shot(`05b-live-${key}`);
+      });
+    }
+    await step('live data: pricing pages say what is missing instead of inventing prices', async () => {
+      const priced = await fetch(`${BASE}/api/feeds/catalogue`).then((r) => r.json()).then((c) => c.records.some((x) => x.offers.length));
+      await page.click(sel('nav-rooms'));
+      await page.waitForSelector(sel('page-rooms'));
+      if (!priced) { await page.waitForSelector(sel('needs-pricing')); assert.doesNotMatch(await text(sel('page-rooms')), /\$\d/); await shot('05c-live-needs-pricing'); }
+    });
+    await step('switching to the simulation', async () => {
+      await page.click(sel('nav-overview'));
+      await page.click(sel('source-generated'));
+      await page.waitForSelector(`${sel('source-note')}[data-source="simulation"]`, { timeout: 60000 });
+      await pipelineDone();
+      await page.waitForSelector(sel('seed'));
+    });
+  }
 
   for (const [key, expect] of [['hotels', /Golden record/], ['rooms', /Canonical room catalogue/], ['tours', /Attraction match F1/], ['ranking', /Live listing page/], ['suppliers', /Bayesian booking reliability/], ['review', /Session impact/], ['ask', /Understood as/], ['live', /Arrival log/], ['routing', /Three strategies/], ['radar', /Held-back prices/], ['whatif', /Hotels you can sell/]]) {
     await step(`page: ${key}`, async () => {
@@ -181,19 +217,16 @@ try {
     assert.ok(!(await page.$$eval('.pair-grid', (els) => els.map((e) => e.innerText))).includes(reviewedPair), 'reviewed pair must not reappear');
   });
 
-  await step('real-hotel data source is the default and can be switched', async () => {
-    await page.waitForSelector(sel('source-note'));
-    assert.match(await text(sel('source-note')), /real hotels/);
-    await page.click(sel('source-generated'));
-    await page.click(sel('run'));
-    await new Promise((r) => setTimeout(r, 300));
-    await pipelineDone();
-    assert.equal(await page.$(sel('source-note')), null, 'no real-data note in generated mode');
-    await page.click(sel('source-real'));
-    await page.click(sel('run'));
-    await new Promise((r) => setTimeout(r, 300));
-    await pipelineDone();
-    await page.waitForSelector(sel('source-note'));
+  await step('data source can be switched and is labelled honestly', async () => {
+    await page.waitForSelector(`${sel('source-note')}[data-source="simulation"]`);
+    assert.match(await text(sel('source-note')), /Simulation\./);
+    if (liveAvailable) {
+      await page.click(sel('source-live'));
+      await page.waitForSelector(`${sel('source-note')}[data-source="live"]`, { timeout: 60000 });
+      await page.click(sel('source-generated'));
+      await page.waitForSelector(`${sel('source-note')}[data-source="simulation"]`, { timeout: 60000 });
+      await pipelineDone();
+    }
   });
 
   await step('command palette (Ctrl+K) navigates', async () => {

@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Search, MapPin, Star, Phone, SlidersHorizontal } from 'lucide-react';
+import { Search, MapPin, Star, Phone, SlidersHorizontal, ExternalLink } from 'lucide-react';
 import { Card, SupplierChip, hue, initials, fmt, pct } from '../components/ui';
 import { FEATURES } from '../engine/hotelMatcher';
 import { CITIES, SUPPLIER_BY_ID } from '../engine/generator';
@@ -21,6 +21,32 @@ function Waterfall({ edge, prior }) {
         </div>
       ))}
       <div className="row between small" style={{ marginTop: 8 }}><span className="dim">Σ log₂ Bayes factor = {edge.score.toFixed(1)}</span><b className="grad-text">P(match) = {pct(edge.prob, 2)}</b></div>
+    </div>
+  );
+}
+
+const isPhoto = (u) => /^https:\/\//.test(u || '');
+
+/** Real photos merged from every source that has one. Broken links are dropped quietly. */
+function Photos({ golden }) {
+  const urls = golden.images.filter(isPhoto).slice(0, 4);
+  if (!urls.length) return null;
+  return (
+    <div className="row" style={{ gap: 8, marginBottom: 12, overflowX: 'auto' }} data-testid="hotel-photos">
+      {urls.map((u) => <img key={u} src={u} alt={golden.name} loading="lazy" onError={(e) => { e.currentTarget.style.display = 'none'; }} style={{ height: 150, minWidth: 200, flex: '1 1 200px', objectFit: 'cover', borderRadius: 12 }} />)}
+    </div>
+  );
+}
+
+const FIELD_LABEL = { name: 'Name', address: 'Address', phone: 'Phone', description: 'Description', url: 'Website', stars: 'Stars' };
+function Provenance({ golden }) {
+  const rows = Object.entries(FIELD_LABEL).filter(([k]) => golden.from[k]);
+  const imgs = Object.entries(golden.from.images);
+  return (
+    <div className="row wrap small" style={{ gap: 8, marginTop: 12 }} data-testid="hotel-provenance">
+      <span className="dim">Each field taken from:</span>
+      {rows.map(([k, label]) => <span key={k} className="row" style={{ gap: 4 }}>{label} <SupplierChip id={golden.from[k]} /></span>)}
+      {imgs.map(([id, n]) => <span key={id} className="row" style={{ gap: 4 }}>{n} photo{n > 1 ? 's' : ''} <SupplierChip id={id} /></span>)}
     </div>
   );
 }
@@ -76,7 +102,7 @@ export default function Hotels({ run, resolved, threshold, setThreshold }) {
               <div className="avatar" style={{ background: hue(e.golden.name) }}>{initials(e.golden.name)}</div>
               <div style={{ minWidth: 0, flex: 1 }}>
                 <div style={{ fontWeight: 600, fontSize: 13.5, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{e.golden.name}</div>
-                <div className="small dim">{e.golden.city} · {e.golden.stars ?? '?'}★ · {e.ids.length} listings</div>
+                <div className="small dim">{e.golden.city}{e.golden.stars ? ` · ${e.golden.stars}★` : ''} · {e.ids.length} listing{e.ids.length > 1 ? 's' : ''}</div>
               </div>
               <div className="sup-dots">{e.suppliers.map((s) => <i key={s} style={{ background: SUPPLIER_BY_ID[s].color }} />)}</div>
             </motion.div>
@@ -88,16 +114,20 @@ export default function Hotels({ run, resolved, threshold, setThreshold }) {
         {sel && (
           <motion.div key={sel.id} className="grid" style={{ gap: 16, alignContent: 'start' }} initial={{ opacity: 0, x: 16 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0 }}>
             <Card>
+              <Photos golden={sel.golden} />
               <div className="row between wrap" style={{ alignItems: 'flex-start', gap: 16 }}>
                 <div style={{ flex: 1, minWidth: 240 }}>
                   <span className="chip green">Golden record</span>
                   <h2 style={{ margin: '8px 0 4px', letterSpacing: '-0.02em' }}>{sel.golden.name}</h2>
                   <div className="small dim row wrap" style={{ gap: 12 }}>
                     <span className="row" style={{ gap: 4 }}><MapPin size={13} />{sel.golden.address}</span>
-                    <span className="row" style={{ gap: 4 }}><Star size={13} />{sel.golden.stars ?? '—'} stars · {sel.golden.rating ? sel.golden.rating.toFixed(1) : '—'}/10</span>
+                    {(sel.golden.stars || sel.golden.rating) && <span className="row" style={{ gap: 4 }}><Star size={13} />{sel.golden.stars ? `${sel.golden.stars} stars` : ''}{sel.golden.stars && sel.golden.rating ? ' · ' : ''}{sel.golden.rating ? `${sel.golden.rating.toFixed(1)}/10` : ''}</span>}
+                    {sel.golden.phone && <span className="row" style={{ gap: 4 }}><Phone size={13} />{sel.golden.phone}</span>}
+                    {sel.golden.url && <a className="row" style={{ gap: 4 }} href={sel.golden.url} target="_blank" rel="noreferrer noopener"><ExternalLink size={13} />Website</a>}
                   </div>
                   <p className="small" style={{ lineHeight: 1.6, color: 'var(--ink2)' }}>{sel.golden.description}</p>
                   <div className="tag-list">{sel.golden.amenities.slice(0, 10).map((a) => <span key={a.a} className="chip">{a.a}<span className="dim">×{a.votes}</span></span>)}</div>
+                  {sel.golden.priceNote && <div className="small dim" style={{ marginTop: 8 }}>Guide price (Wikivoyage, not a live rate): {sel.golden.priceNote}</div>}
                   <div className="row small" style={{ marginTop: 10, gap: 14 }}>
                     <span><b>{sel.golden.images.length}</b> unique images</span>
                     <span><b className="best">+{pct(sel.golden.contentUplift, 0)}</b> content vs best single feed</span>
@@ -105,6 +135,7 @@ export default function Hotels({ run, resolved, threshold, setThreshold }) {
                 </div>
                 <MiniMap recs={sel.ids.map((i) => records[i])} golden={sel.golden} />
               </div>
+              <Provenance golden={sel.golden} />
             </Card>
             <Card>
               <h3>Source listings</h3>

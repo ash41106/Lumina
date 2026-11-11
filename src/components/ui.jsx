@@ -37,7 +37,7 @@ export function Kpi({ icon: Icon, label, value, decimals, suffix, prefix, hint, 
 }
 
 export const SupplierChip = ({ id }) => {
-  const s = SUPPLIER_BY_ID[id];
+  const s = SUPPLIER_BY_ID[id] || { name: id, color: '#94a3b8' };
   return <span className="chip dot sup" style={{ background: `${s.color}22`, color: s.color }}>{s.name}</span>;
 };
 

@@ -2,7 +2,7 @@
 // Ground truth ids are kept ONLY for evaluation (precision / recall); matchers never read them.
 import { makeRng } from './random.js';
 
-export const CITIES = [
+const SIM_CITIES = [
   { name: 'Dubai', lat: 25.2048, lng: 55.2708, cc: '971', streets: ['Sheikh Zayed Road', 'Al Wasl Road', 'Jumeirah Beach Road', 'Al Khaleej Road', 'Marina Walk', 'Umm Suqeim Street'], pois: ['Burj Khalifa Observation Deck', 'Desert Safari', 'Dhow Cruise Marina', 'Dubai Frame'] },
   { name: 'Paris', lat: 48.8566, lng: 2.3522, cc: '33', streets: ['Rue de Rivoli', 'Avenue Montaigne', 'Boulevard Haussmann', 'Rue Saint Honore', 'Quai Voltaire'], pois: ['Eiffel Tower Summit', 'Louvre Museum', 'Seine River Cruise', 'Versailles Palace'] },
   { name: 'Singapore', lat: 1.3521, lng: 103.8198, cc: '65', streets: ['Orchard Road', 'Beach Road', 'Bras Basah Road', 'Marina Boulevard', 'Robertson Quay'], pois: ['Gardens by the Bay', 'Universal Studios Singapore', 'Night Safari', 'Sentosa Cable Car'] },
@@ -27,14 +27,25 @@ const VIEW_MULT = { Sea: 1.2, Pool: 1.1, City: 1.05, Garden: 1.05, None: 1 };
 export const BOARDS = ['RO', 'BB', 'HB', 'AI'];
 const BOARD_ADD = { RO: 0, BB: 0.12, HB: 0.3, AI: 0.55 };
 
-export const SUPPLIERS = [
+const SIM_SUPPLIERS = [
   { id: 'atlas', name: 'AtlasBeds', color: '#6366f1', coverage: 0.85, abbr: 0.08, typo: 0.03, jitter: 35, geoFail: 0.01, upper: false, addr: 'full', bias: 0.0, reliability: 0.97, content: 0.92, roomStyle: 'verbose', dup: 0.01, tourCov: 0.8, structured: 0.9 },
   { id: 'nimbus', name: 'NimbusXML', color: '#06b6d4', coverage: 0.72, abbr: 0.5, typo: 0.05, jitter: 110, geoFail: 0.03, upper: true, addr: 'short', bias: -0.04, reliability: 0.88, content: 0.5, roomStyle: 'code', dup: 0.03, tourCov: 0.6, structured: 0.4 },
   { id: 'orbit', name: 'OrbitStay', color: '#f59e0b', coverage: 0.62, abbr: 0.2, typo: 0.08, jitter: 220, geoFail: 0.06, upper: false, addr: 'full', bias: 0.03, reliability: 0.93, content: 0.76, roomStyle: 'marketing', dup: 0.02, tourCov: 0.7, structured: 0.7 },
   { id: 'velora', name: 'Velora Travel', color: '#ec4899', coverage: 0.52, abbr: 0.3, typo: 0.04, jitter: 60, geoFail: 0.02, upper: false, addr: 'short', bias: -0.02, reliability: 0.81, content: 0.6, roomStyle: 'short', dup: 0.05, tourCov: 0.55, structured: 0.3 },
   { id: 'kite', name: 'Kite Wholesale', color: '#10b981', coverage: 0.46, abbr: 0.35, typo: 0.1, jitter: 450, geoFail: 0.08, upper: true, addr: 'short', bias: -0.07, reliability: 0.72, content: 0.35, roomStyle: 'code', dup: 0.04, tourCov: 0.5, structured: 0.15 },
 ];
+
+// The active catalogue. Pages read these; they hold the simulated suppliers and cities until a live run swaps in
+// the real sources and the cities stored on the server. Mutated in place so existing imports stay valid.
+export const SUPPLIERS = [...SIM_SUPPLIERS];
+export const CITIES = [...SIM_CITIES];
 export const SUPPLIER_BY_ID = Object.fromEntries(SUPPLIERS.map((s) => [s.id, s]));
+export function setActiveCatalogue(suppliers = SIM_SUPPLIERS, cities = SIM_CITIES) {
+  SUPPLIERS.splice(0, SUPPLIERS.length, ...suppliers);
+  CITIES.splice(0, CITIES.length, ...cities);
+  // Lookups by id are only ever added to: a page still showing the previous run must keep resolving its suppliers.
+  for (const s of suppliers) SUPPLIER_BY_ID[s.id] = s;
+}
 
 const ABBR_OUT = { Hotel: 'Htl', Resort: 'Rst', Suites: 'Ste', Grand: 'Grnd', Royal: 'Ryl', Gardens: 'Gdns', Heights: 'Hts', Plaza: 'Plz', Residency: 'Res', Towers: 'Twrs', Imperial: 'Imp', Palace: 'Plc', Marina: 'Mrna', '&': 'and' };
 const STREET_ABBR = [[/\bStreet\b/, 'St'], [/\bRoad\b/, 'Rd'], [/\bAvenue\b/, 'Ave'], [/\bBoulevard\b/, 'Blvd'], [/\bLane\b/, 'Ln']];
@@ -87,7 +98,7 @@ function realCanonical(rng, city, r, id) {
 
 function canonicalHotels(rng, perCity, real) {
   const hotels = [];
-  for (const city of CITIES) {
+  for (const city of SIM_CITIES) {
     const pool = real?.[city.name];
     if (pool?.length) {
       for (const r of rng.sample(pool, perCity)) hotels.push(realCanonical(rng, city, r, "H" + (hotels.length + 1)));
@@ -218,7 +229,7 @@ const TICKETS = ['standard', 'skip', 'vip'];
 
 function canonicalTours(rng) {
   const tours = [];
-  for (const city of CITIES) {
+  for (const city of SIM_CITIES) {
     city.pois.forEach((poi, pi) => {
       const attractionId = `A-${city.name}-${pi}`;
       const nPk = rng.int(1, 3);
@@ -277,8 +288,8 @@ export function generateWorld({ seed, hotelsPerCity, noise, realHotels = null })
   const hotels = canonicalHotels(rng, hotelsPerCity, realHotels);
   const records = [];
   for (const h of hotels) {
-    const city = CITIES.find((c) => c.name === h.city);
-    for (const sup of SUPPLIERS) {
+    const city = SIM_CITIES.find((c) => c.name === h.city);
+    for (const sup of SIM_SUPPLIERS) {
       if (!rng.chance(sup.coverage)) continue;
       records.push(renderHotel(rng, h, sup, noise, city, `${sup.id}-${records.length}`));
       if (rng.chance(sup.dup * noise)) records.push(renderHotel(rng, h, sup, noise * 1.4, city, `${sup.id}-${records.length}`));
@@ -294,10 +305,10 @@ export function generateWorld({ seed, hotelsPerCity, noise, realHotels = null })
 
   const tours = canonicalTours(rng);
   const tourRecords = [];
-  for (const t of tours) for (const sup of SUPPLIERS) if (rng.chance(sup.tourCov)) tourRecords.push(renderTour(rng, t, sup, noise, `${sup.id}-t${tourRecords.length}`));
+  for (const t of tours) for (const sup of SIM_SUPPLIERS) if (rng.chance(sup.tourCov)) tourRecords.push(renderTour(rng, t, sup, noise, `${sup.id}-t${tourRecords.length}`));
 
   // Booking history per supplier (for Bayesian reliability) — outcomes only, the true rate is hidden.
-  const history = SUPPLIERS.map((s) => {
+  const history = SIM_SUPPLIERS.map((s) => {
     const n = rng.int(180, 900);
     let ok = 0, priceJump = 0, latency = 0;
     for (let i = 0; i < n; i++) {

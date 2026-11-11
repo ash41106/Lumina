@@ -15,14 +15,30 @@ function query(city, tourismRe, extra = '') {
 
 async function overpass(q, http) {
   let lastErr;
-  // The public servers are often at capacity: rotate between them, backing off between rounds.
+  // The public servers are often at capacity: rotate between them for a few rounds.
   for (let round = 0; round < 3; round++) for (const url of ENDPOINTS) {
     try {
-      return await http(url, { method: 'POST', body: `data=${encodeURIComponent(q)}`, headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, timeoutMs: 100000, retries: round });
+      return await http(url, { method: 'POST', body: `data=${encodeURIComponent(q)}`, headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, timeoutMs: 95000, retries: 0 });
     } catch (err) { lastErr = err; }
   }
   throw lastErr;
 }
+
+// Hotels and attractions come from one request per city, shared by both calls, to halve the load on the public servers.
+const caches = new WeakMap(); // one cache per HTTP client, so separate servers never share results
+function elements(city, http) {
+  if (!caches.has(http)) caches.set(http, new Map());
+  const inFlight = caches.get(http);
+  const key = `${city.osmType}:${city.osmId}:${city.lat}:${city.lng}`;
+  if (!inFlight.has(key)) {
+    const p = overpass(query(city, `${STAY}|${SIGHT}`), http).then((d) => d.elements || []);
+    inFlight.set(key, p);
+    const forget = () => setTimeout(() => inFlight.delete(key), 60000).unref?.();
+    p.then(forget, () => inFlight.delete(key));
+  }
+  return inFlight.get(key);
+}
+const isKind = (re) => { const rx = new RegExp(`^(${re})$`); return (el) => rx.test(el.tags?.tourism || ''); };
 
 const nameOf = (t) => [t['name:en'], t.int_name, t.name, t.official_name].find(hasLatin) || null;
 
@@ -65,10 +81,10 @@ export const osm = {
   enabled: () => true,
 
   async hotels(city, { http }) {
-    const data = await overpass(query(city, STAY), http);
+    const els = (await elements(city, http)).filter(isKind(STAY));
     const records = [];
     let skipped = 0;
-    for (const el of data.elements || []) {
+    for (const el of els) {
       const b = base(el);
       if (!b) { skipped++; continue; }
       const { t, ...rest } = b;
@@ -83,10 +99,10 @@ export const osm = {
   },
 
   async attractions(city, { http }) {
-    const data = await overpass(query(city, SIGHT), http);
+    const els = (await elements(city, http)).filter(isKind(SIGHT));
     const records = [];
     let skipped = 0;
-    for (const el of data.elements || []) {
+    for (const el of els) {
       const b = base(el);
       if (!b) { skipped++; continue; }
       const { t, name, ...rest } = b;

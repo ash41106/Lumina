@@ -45,7 +45,7 @@ function stubFetch(overrides = {}) {
     const over = overrides[u.host];
     if (over) { const r = await over(u, opt, calls); if (r) return r; }
     if (u.host === 'nominatim.openstreetmap.org') return json(u.searchParams.get('q') === 'Nowhereville' ? [] : NOMINATIM);
-    if (u.host.startsWith('overpass')) return json(decodeURIComponent(opt.body).includes('attraction') ? OVERPASS_SIGHTS : OVERPASS_HOTELS);
+    if (u.host.startsWith('overpass')) return json({ elements: [...OVERPASS_HOTELS.elements, ...OVERPASS_SIGHTS.elements] });
     if (u.host === 'query.wikidata.org') return json(u.searchParams.get('query').includes('wd:Q27686') ? SPARQL_HOTELS : SPARQL_SIGHTS);
     if (u.host === 'en.wikivoyage.org') {
       const page = u.searchParams.get('page');

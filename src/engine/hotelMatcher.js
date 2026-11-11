@@ -114,6 +114,8 @@ function estimateU(records, seed) {
   return counts.map((c) => { const t = c.reduce((a, b) => a + b, 0); return c.map((x) => x / t); });
 }
 
+const GUARD_SCORE = -4;
+
 export function trainEM(records, pairs, seed, iterations = 25, { updateU = true } = {}) {
   const comps = pairs.map(([i, j]) => compare(records[i], records[j]));
   let u = estimateU(records, seed);
@@ -163,7 +165,11 @@ export function trainEM(records, pairs, seed, iterations = 25, { updateU = true 
     const contrib = {};
     let s = prior;
     FEATURES.forEach((f, k) => { const l = c.lv[f.key]; const w = l != null ? weights[k][l] : 0; contrib[f.key] = w; s += w; });
-    return { i: pairs[p][0], j: pairs[p][1], score: s, prob: 1 / (1 + Math.pow(2, -s)), contrib, lv: c.lv, raw: c.raw };
+    // Guard rule: two listings whose names clearly differ are never merged on location alone. Hotels share
+    // buildings, streets and blocks; only an identical phone number can outweigh a different name.
+    const guarded = c.lv.name === 4 && c.lv.phone !== 0 && s > GUARD_SCORE;
+    if (guarded) s = GUARD_SCORE;
+    return { i: pairs[p][0], j: pairs[p][1], guarded, score: s, prob: 1 / (1 + Math.pow(2, -s)), contrib, lv: c.lv, raw: c.raw };
   });
   return { scored, m, u, lambda, prior, weights, history };
 }
@@ -264,7 +270,10 @@ export function goldenRecord(records, ids, reliability) {
   const amen = {};
   recs.forEach((r) => r.amenities.forEach((a) => (amen[a] = (amen[a] || 0) + 1)));
   const images = [...new Set(recs.flatMap((r) => r.images))];
-  const description = recs.map((r) => r.description).sort((a, b) => b.length - a.length)[0];
+  const longest = (pick) => recs.filter((r) => pick(r)).sort((a, b) => String(pick(b)).length - String(pick(a)).length)[0];
+  const descFrom = longest((r) => r.description), addrFrom = longest((r) => r.address);
+  const phoneFrom = recs.find((r) => r.phone), urlFrom = recs.find((r) => r.url), noteFrom = recs.find((r) => r.priceNote);
+  const description = descFrom?.description || '';
   const ratings = recs.map((r) => r.rating).filter(Boolean);
   const cleanName = best.name.replace(new RegExp(`[\\s,-]+${best.city}$`, 'i'), '');
   const title = cleanName === cleanName.toUpperCase() ? cleanName.toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase()) : cleanName;
@@ -275,7 +284,14 @@ export function goldenRecord(records, ids, reliability) {
     name: title,
     city: best.city,
     lat: med(recs.map((r) => r.lat)), lng: med(recs.map((r) => r.lng)),
-    address: recs.map((r) => r.address).filter(Boolean).sort((a, b) => b.length - a.length)[0] || '—',
+    address: addrFrom?.address || '—',
+    phone: phoneFrom?.phone || null, url: urlFrom?.url || null, priceNote: noteFrom?.priceNote || null,
+    // Which supplier each merged field was taken from, so every value on the golden record can be traced.
+    from: {
+      name: best.supplier, address: addrFrom?.supplier || null, description: descFrom?.supplier || null, phone: phoneFrom?.supplier || null,
+      url: urlFrom?.supplier || null, stars: stars ? recs.find((r) => String(r.stars) === String(stars))?.supplier || null : null,
+      images: Object.fromEntries([...new Set(recs.filter((r) => r.images.length).map((r) => r.supplier))].map((s) => [s, new Set(recs.filter((r) => r.supplier === s).flatMap((r) => r.images)).size])),
+    },
     stars: stars ? Number(stars) : null,
     rating: ratings.length ? ratings.reduce((a, b) => a + b, 0) / ratings.length : null,
     amenities: Object.entries(amen).sort((a, b) => b[1] - a[1]).map(([a, n]) => ({ a, votes: n })),

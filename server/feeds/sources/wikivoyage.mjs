@@ -42,7 +42,12 @@ async function page(title, http) {
 }
 
 async function cityPages(city, http) {
-  const root = await page(city.name, http);
+  let root = await page(city.name, http);
+  if (!root) {
+    // No guide under that exact title: take the closest title the wiki's own search suggests.
+    const hit = await http(`${API}?action=opensearch&search=${encodeURIComponent(city.name)}&limit=1&namespace=0&format=json`, { timeoutMs: 20000 }).catch(() => null);
+    if (hit?.[1]?.[0]) root = await page(hit[1][0], http);
+  }
   if (!root) return [];
   const esc = root.title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const subs = [...new Set([...root.wikitext.matchAll(new RegExp(`\\[\\[\\s*(${esc}/[^\\]|#]+)`, 'g'))].map((m) => m[1].trim().replace(/_/g, ' ')))].slice(0, MAX_PAGES - 1);

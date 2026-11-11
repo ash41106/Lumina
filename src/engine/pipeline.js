@@ -1,5 +1,5 @@
 // Orchestrates the whole engine with progress reporting so the UI can animate each stage.
-import { generateWorld, SUPPLIERS, CITIES } from './generator.js';
+import { generateWorld, setActiveCatalogue, SUPPLIERS, CITIES } from './generator.js';
 import { prepare, block, trainEM, cluster, evaluate, prCurve, goldenRecord } from './hotelMatcher.js';
 import { mapRooms, roomAccuracy, parseRoom } from './rooms.js';
 import { matchTours, tourMetrics } from './tours.js';
@@ -17,12 +17,28 @@ export const STAGES = [
 
 const tick = () => new Promise((r) => setTimeout(r, 30));
 
-export async function runPipeline(config, onProgress, realHotels = null) {
+/**
+ * Wrap the server's live catalogue as a "world". Nothing here is generated: listings are exactly what the
+ * sources returned. `_truth` holds an independent cross-reference where a source supplied one, and is used
+ * only to score the result afterwards.
+ */
+export function liveWorld(catalogue) {
+  const records = catalogue.records.map((r) => ({ ...r, offers: (r.offers || []).map((o) => ({ ...o })) }));
+  const tourRecords = catalogue.tourRecords.map((t) => ({ ...t, _truthAttraction: t._truth ?? null, _truthProduct: null }));
+  const known = new Map((catalogue.history || []).map((h) => [h.supplier, h]));
+  const health = new Map((catalogue.fetchHealth || []).map((h) => [h.supplier, h]));
+  const history = catalogue.suppliers.map((s) => known.get(s.id) || { supplier: s.id, bookings: 0, confirmed: 0, failed: 0, priceJumps: 0, avgLatency: health.get(s.id)?.avgMs ?? 0 });
+  return { live: true, hotels: [], records, tours: [], tourRecords, history, hiddenPrefs: null, seed: 0, realCount: 0, fetchedAt: catalogue.generatedAt, version: catalogue.version ?? 0 };
+}
+
+export async function runPipeline(config, onProgress, realHotels = null, catalogue = null) {
   const t0 = performance.now();
   const step = async (i, frac = 0) => { onProgress?.({ stage: i, pct: Math.round(((i + frac) / STAGES.length) * 100), label: STAGES[i]?.label }); await tick(); };
 
   await step(0);
-  const world = generateWorld({ ...config, realHotels: config.source === 'real' ? realHotels : null });
+  const live = config.source === 'live' && catalogue;
+  if (live) setActiveCatalogue(catalogue.suppliers, catalogue.cities); else setActiveCatalogue();
+  const world = live ? liveWorld(catalogue) : generateWorld({ ...config, realHotels: config.source === 'real' ? realHotels : null });
   await step(1);
   const records = prepare(world.records);
   await step(2);
@@ -46,7 +62,7 @@ export async function runPipeline(config, onProgress, realHotels = null) {
   onProgress?.({ stage: STAGES.length, pct: 100, label: 'Done' });
   const totalTrue = evaluate(records, records.map((_, i) => [i])).truePairs;
   return {
-    config, world, records, pairs, em, roomAcc, tours, tourEval, reliability, supplierHistory,
+    config, live: !!live, world, records, pairs, em, roomAcc, tours, tourEval, reliability, supplierHistory,
     pr: prCurve(records, em.scored, totalTrue),
     totalComparisonsNaive: (records.length * (records.length - 1)) / 2,
     ms: Math.round(performance.now() - t0),

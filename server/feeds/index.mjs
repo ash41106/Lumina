@@ -54,8 +54,12 @@ export function createFeeds({ db, env = process.env, fetchImpl, minGapMs, sleep,
     const lat = Number(h.lat), lng = Number(h.lon);
     const [s, n, w, e] = (h.boundingbox || []).map(Number);
     const half = Number.isFinite(s) ? km(s, w, n, e) / 2 : 10;
+    // Prefer the everyday name the person typed when the geocoder answers with an administrative one
+    // ("London" comes back as "Greater London"), as long as it is part of the place's full name.
+    const typed = name.trim().toLowerCase();
+    const part = (h.display_name || '').split(',').map((x) => x.trim()).find((x) => x.toLowerCase() === typed);
     return {
-      name: h.name || name, country: h.address?.country || null, cc: (h.address?.country_code || '').toUpperCase() || null,
+      name: (h.name || '').toLowerCase() === typed ? h.name : part || h.name || name, country: h.address?.country || null, cc: (h.address?.country_code || '').toUpperCase() || null,
       lat, lng, radiusKm: Math.max(6, Math.min(30, half)), osmType: h.osm_type || null, osmId: h.osm_id || null,
     };
   }
@@ -169,6 +173,8 @@ export function createFeeds({ db, env = process.env, fetchImpl, minGapMs, sleep,
       fetchHealth: stats.map((s) => ({ supplier: s.source, runs: s.n, ok: s.ok, avgMs: Math.round(s.ms) })),
       history: [],
       generatedAt: Date.now(),
+      // Changes whenever any source is refetched, so saved review decisions can be tied to one snapshot.
+      version: q.counts.all().reduce((m, x) => Math.max(m, x.at), 0),
     };
   }
 

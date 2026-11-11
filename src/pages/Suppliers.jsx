@@ -1,11 +1,18 @@
 import { motion } from 'framer-motion';
 import { Card, Bar, Ring, fmt, pct } from '../components/ui';
 
-export default function Suppliers({ scorecards }) {
-  const ranked = [...scorecards].map((s) => ({ ...s, health: 0.4 * s.hist.mean + 0.2 * s.content + 0.2 * s.winRate + 0.2 * Math.max(0, 1 - s.geoMedian / 500) })).sort((a, b) => b.health - a.health);
+export default function Suppliers({ scorecards, run }) {
+  const booked = scorecards.some((s) => s.hist.bookings > 0);
+  const ranked = [...scorecards].map((s) => ({ ...s, health: (s.hist.bookings ? 0.4 * s.hist.mean : 0.4 * s.coverage) + 0.2 * s.content + 0.2 * s.winRate + 0.2 * Math.max(0, 1 - s.geoMedian / 500) })).sort((a, b) => b.health - a.health);
   return (
     <div className="grid" style={{ gap: 16 }}>
-      <Card>
+      {!booked && (
+        <Card>
+          <h3>Booking reliability</h3>
+          <p className="sub" style={{ marginBottom: 0, lineHeight: 1.65 }}>No booking or price-recheck history exists for these sources yet, so Lumina shows no reliability figure instead of guessing one. {run.live ? 'It starts filling in as soon as a pricing supplier is connected and its quotes are rechecked.' : ''} Content quality, coverage and location accuracy below are measured from the listings themselves.</p>
+        </Card>
+      )}
+      {booked && <Card>
         <h3>Bayesian booking reliability</h3>
         <p className="sub">Each supplier's confirmed bookings out of all attempts, with a 90% credible interval (Beta posterior). Suppliers with fewer bookings get wider bands, so we avoid over-trusting small samples.</p>
         <svg width="100%" height={ranked.length * 40 + 30} viewBox={`0 0 700 ${ranked.length * 40 + 30}`} preserveAspectRatio="none">
@@ -22,7 +29,7 @@ export default function Suppliers({ scorecards }) {
             );
           })}
         </svg>
-      </Card>
+      </Card>}
       <div className="grid g3">
         {ranked.map((s, i) => (
           <Card key={s.id} className="hover-lift" delay={i * 0.06}>
@@ -31,8 +38,8 @@ export default function Suppliers({ scorecards }) {
               <Ring value={s.health} size={78} stroke={8} color={s.color} />
             </div>
             <div style={{ marginTop: 12 }}>
-              <Bar label="Reliability" value={s.hist.mean} text={pct(s.hist.mean)} color={s.color} />
-              <Bar label="Price win rate" value={s.winRate} text={pct(s.winRate, 0)} color={s.color} delay={0.05} />
+              <Bar label="Reliability" value={s.hist.bookings ? s.hist.mean : 0} text={s.hist.bookings ? pct(s.hist.mean) : 'n/a'} color={s.color} />
+              <Bar label="Price win rate" value={s.winRate} text={s.contested ? pct(s.winRate, 0) : 'n/a'} color={s.color} delay={0.05} />
               <Bar label="Content" value={s.content} text={pct(s.content, 0)} color={s.color} delay={0.1} />
               <Bar label="Coverage" value={s.coverage} text={pct(s.coverage, 0)} color={s.color} delay={0.15} />
             </div>
@@ -41,7 +48,7 @@ export default function Suppliers({ scorecards }) {
               <div className="rec"><div className="dim">Self-dupes</div><b>{s.dupes}</b></div>
               <div className="rec"><div className="dim">Latency</div><b>{fmt(s.hist.avgLatency)} ms</b></div>
             </div>
-            <div className="small dim" style={{ marginTop: 10 }}>{fmt(s.hist.bookings)} bookings · {s.hist.failed} failed · {s.hist.priceJumps} price changes at booking</div>
+            <div className="small dim" style={{ marginTop: 10 }}>{s.hist.bookings ? `${fmt(s.hist.bookings)} bookings · ${s.hist.failed} failed · ${s.hist.priceJumps} price changes at booking` : 'No bookings or rechecks recorded'}</div>
           </Card>
         ))}
       </div>

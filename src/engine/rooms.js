@@ -64,12 +64,14 @@ export function mapRooms(records, ids) {
 }
 
 export function roomAccuracy(records) {
-  let n = 0, ok = 0, okBoard = 0;
+  let n = 0, labelled = 0, ok = 0, okBoard = 0, conf = 0;
   for (const r of records) for (const o of r.offers) {
     const p = parseRoom(o.rawName);
-    n++;
+    n++; conf += p.confidence;
+    if (o._truthKey == null) continue; // live offers carry no answer key
+    labelled++;
     if (roomKey(p) === o._truthKey) ok++;
     if (p.board === o._truthBoard) okBoard++;
   }
-  return { total: n, roomAcc: n ? ok / n : 0, boardAcc: n ? okBoard / n : 0 };
+  return { total: n, labelled, roomAcc: labelled ? ok / labelled : 0, boardAcc: labelled ? okBoard / labelled : 0, confidence: n ? conf / n : 0 };
 }

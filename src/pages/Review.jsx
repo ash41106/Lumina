@@ -12,7 +12,9 @@ export default function Review({ run, resolved, overrides, setOverrides }) {
     .slice(0, 6), [em, overrides]);
   const totalUncertain = em.scored.filter((e) => e.prob > 0.05 && e.prob < 0.95).length;
   const done = Object.entries(overrides);
-  const agree = done.filter(([k, v]) => { const [i, j] = k.split('-').map(Number); return (records[i]._truth === records[j]._truth) === (v === 'yes'); }).length;
+  // A decision can only be checked where both listings carry a known identity.
+  const checkable = done.filter(([k]) => { const [i, j] = k.split('-').map(Number); return records[i]?._truth != null && records[j]?._truth != null; });
+  const agree = checkable.filter(([k, v]) => { const [i, j] = k.split('-').map(Number); return (records[i]._truth === records[j]._truth) === (v === 'yes'); }).length;
   const decide = (e, v) => setOverrides({ ...overrides, [`${e.i}-${e.j}`]: v });
 
   return (
@@ -59,7 +61,7 @@ export default function Review({ run, resolved, overrides, setOverrides }) {
           <h3>Session impact</h3>
           <p className="sub">Your decisions override the model and immediately regroup the listings</p>
           <div className="row between"><span>Reviewed</span><b>{done.length}</b></div>
-          <div className="row between"><span>Agreement with ground truth</span><b className="best">{done.length ? pct(agree / done.length, 0) : '—'}</b></div>
+          <div className="row between"><span>Agreement with known identities</span><b className="best">{checkable.length ? pct(agree / checkable.length, 0) : '—'}</b></div>
           <div className="row between"><span>Current F1</span><b>{pct(resolved.metrics.f1, 2)}</b></div>
           <div className="row between"><span>Precision / Recall</span><b>{pct(resolved.metrics.precision, 1)} / {pct(resolved.metrics.recall, 1)}</b></div>
           {done.length > 0 && <button className="btn ghost" style={{ marginTop: 12 }} onClick={() => setOverrides({})}><Undo2 size={14} /> Reset decisions</button>}

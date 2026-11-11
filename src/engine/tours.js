@@ -1,5 +1,5 @@
 // Sightseeing: two-level matching — same attraction, then same package (inclusions-aware).
-import { tokenize, softSim, trigrams, jaroWinkler } from './text.js';
+import { tokenize, softSim, trigrams, jaroWinkler, haversine } from './text.js';
 
 const NOISE = new Set(['with', 'incl', 'including', 'and', 'hotel', 'pickup', 'pick', 'up', 'shared', 'private', 'transfer', 'transfers', 'car', 'lunch', 'dinner', 'buffet', 'bbq', 'barbecue', 'skip', 'the', 'line', 'fast', 'track', 'vip', 'premium', 'access', 'guided', 'guide', 'live', 'tour', 'tours', 'ticket', 'tickets', 'entry', 'admission', 'experience', 'of', 'h', 'hrs', 'hours', 'half', 'full', 'day', 'by']);
 const JOIN = new Set(['of', 'and', 'the']);
@@ -57,6 +57,8 @@ export function matchTours(recs, threshold = 0.74) {
   for (const ids of Object.values(byCity))
     for (let a = 0; a < ids.length; a++) for (let b = a + 1; b < ids.length; b++) {
       const A = parsed[ids[a]], B = parsed[ids[b]];
+      // Where both listings carry coordinates, two places more than 1.5 km apart are not the same attraction.
+      if (A.r.lat != null && B.r.lat != null && haversine(A.r.lat, A.r.lng, B.r.lat, B.r.lng) > 1500) continue;
       if (softSim(A.p.core, B.p.core, A.tri, B.tri) >= threshold || tokenSim(A.p.core, B.p.core) >= 0.9) parent[find(ids[a])] = find(ids[b]);
     }
   const groups = {};
@@ -78,8 +80,9 @@ export function matchTours(recs, threshold = 0.74) {
         duration: durs.length ? Math.round(durs.reduce((a, b) => a + b, 0) / durs.length) : null,
         value: inclusionValue(p),
         cancellation: p.cancellation,
-        rating: xs.reduce((s, x) => s + x.r.rating * x.r.reviews, 0) / xs.reduce((s, x) => s + x.r.reviews, 0),
-        reviews: xs.reduce((s, x) => s + x.r.reviews, 0),
+        rating: xs.some((x) => x.r.reviews) ? xs.reduce((s, x) => s + (x.r.rating || 0) * (x.r.reviews || 0), 0) / xs.reduce((s, x) => s + (x.r.reviews || 0), 0) : null,
+        reviews: xs.reduce((s, x) => s + (x.r.reviews || 0), 0),
+        priced: prices.some((p) => p != null),
       };
     });
     // Inclusion-adjusted price: strip what each extra is worth so variants compare like-for-like.
@@ -93,6 +96,7 @@ export function matchTours(recs, threshold = 0.74) {
       name: nm.replace(/\b\w/g, (c) => c.toUpperCase()).replace(/ (Of|And|The) /g, (c) => c.toLowerCase()), city: members[0].r.city,
       members, variants: vlist.sort((a, b) => a.value - b.value),
       suppliers: new Set(members.map((x) => x.r.supplier)).size,
+      priced: vlist.some((v) => v.priced),
     };
   });
   return { attractions, parsed };
@@ -103,15 +107,18 @@ export function tourMetrics(attractions) {
   const evalLevel = (groupsOfRecs, key) => {
     let pred = 0, tp = 0;
     const truth = {};
+    let labelled = 0;
     for (const g of groupsOfRecs) {
-      pred += c2(g.length);
       const c = {};
-      g.forEach((r) => { c[r[key]] = (c[r[key]] || 0) + 1; truth[r[key]] = (truth[r[key]] || 0) + 1; });
-      Object.values(c).forEach((n) => (tp += c2(n)));
+      let n = 0;
+      // Listings without a known identity are left out of the score.
+      g.forEach((r) => { if (r[key] == null) return; n++; labelled++; c[r[key]] = (c[r[key]] || 0) + 1; truth[r[key]] = (truth[r[key]] || 0) + 1; });
+      pred += c2(n);
+      Object.values(c).forEach((k) => (tp += c2(k)));
     }
     const tt = Object.values(truth).reduce((s, n) => s + c2(n), 0);
     const p = pred ? tp / pred : 1, r = tt ? tp / tt : 1;
-    return { precision: p, recall: r, f1: p + r ? (2 * p * r) / (p + r) : 0 };
+    return { precision: p, recall: r, f1: p + r ? (2 * p * r) / (p + r) : 0, labelled, measurable: tt > 0 };
   };
   const attr = evalLevel(attractions.map((a) => a.members.map((x) => x.r)), '_truthAttraction');
   const prod = evalLevel(attractions.flatMap((a) => a.variants.map((v) => v.offers.map((x) => x.r))), '_truthProduct');

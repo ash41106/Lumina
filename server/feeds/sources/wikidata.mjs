@@ -3,20 +3,24 @@ import { hasLatin, validCoord, firstPhone, clip, httpUrl, commonsImage } from '.
 
 const ENDPOINT = 'https://query.wikidata.org/sparql';
 const HOTEL = 'wd:Q27686';
-// tourist attraction, museum, landmark, amusement park, zoo, observation tower, palace, place of worship
-const SIGHTS = ['wd:Q570116', 'wd:Q33506', 'wd:Q2319498', 'wd:Q194195', 'wd:Q43501', 'wd:Q4989906', 'wd:Q16560'];
+// Kinds of place a visitor goes to see. Matched directly (no subclass walk) so the query stays light on the public endpoint.
+const SIGHTS = [
+  'Q570116', 'Q33506', 'Q207694', 'Q2319498', 'Q4989906', 'Q16560', 'Q23413', 'Q22698', 'Q167346', 'Q43501', 'Q2281788', 'Q194195', 'Q2416723',
+  'Q1440476', 'Q11303', 'Q12518', 'Q16970', 'Q2977', 'Q32815', 'Q44539', 'Q842402', 'Q12280', 'Q174782', 'Q330284', 'Q1081138', 'Q839954', 'Q24354', 'Q483110',
+].map((q) => `wd:${q}`);
 
-function sparql(city, classes) {
+function sparql(city, classes, { deep, minSitelinks = 0 }) {
   return `SELECT ?h ?hLabel ?hDescription ?c ?img ?web ?addr ?phone WHERE {
   SERVICE wikibase:around { ?h wdt:P625 ?c . bd:serviceParam wikibase:center "Point(${city.lng} ${city.lat})"^^geo:wktLiteral . bd:serviceParam wikibase:radius "${Math.round(city.radiusKm)}" . }
-  VALUES ?cls { ${classes.join(' ')} } ?h wdt:P31/wdt:P279* ?cls .
+  VALUES ?cls { ${classes.join(' ')} } ?h ${deep ? 'wdt:P31/wdt:P279*' : 'wdt:P31'} ?cls .
+  ${minSitelinks ? `?h wikibase:sitelinks ?sl . FILTER(?sl >= ${minSitelinks})` : ''}
   OPTIONAL { ?h wdt:P18 ?img } OPTIONAL { ?h wdt:P856 ?web } OPTIONAL { ?h wdt:P6375 ?addr } OPTIONAL { ?h wdt:P1329 ?phone }
   SERVICE wikibase:label { bd:serviceParam wikibase:language "en" }
 } LIMIT 4000`;
 }
 
-async function run(city, classes, http) {
-  const data = await http(`${ENDPOINT}?format=json&query=${encodeURIComponent(sparql(city, classes))}`, { headers: { Accept: 'application/sparql-results+json' }, timeoutMs: 70000 });
+async function run(city, classes, http, opts) {
+  const data = await http(`${ENDPOINT}?format=json&query=${encodeURIComponent(sparql(city, classes, opts))}`, { headers: { Accept: 'application/sparql-results+json' }, timeoutMs: 70000 });
   const items = new Map();
   let skipped = 0;
   for (const b of data.results?.bindings || []) {
@@ -44,12 +48,13 @@ export const wikidata = {
   enabled: () => true,
 
   async hotels(city, { http }) {
-    const { items, skipped } = await run(city, [HOTEL], http);
+    const { items, skipped } = await run(city, [HOTEL], http, { deep: true });
     return { records: items.map((it) => ({ ...it, stars: null, rating: null, amenities: [] })), skipped };
   },
 
   async attractions(city, { http }) {
-    const { items, skipped } = await run(city, SIGHTS, http);
+    // Places with articles in at least three Wikipedias: notable enough that a visitor would look for them.
+    const { items, skipped } = await run(city, SIGHTS, http, { deep: false, minSitelinks: 3 });
     return { records: items.map(({ name, ...it }) => ({ ...it, title: name })), skipped };
   },
 };
