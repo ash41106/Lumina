@@ -6,7 +6,7 @@ import { CITIES } from '../engine/generator';
 import { buildListing, scoreWith, learnToRank, PERSONAS, RANK_FEATURES } from '../engine/ranking';
 
 export default function Ranking({ run, resolved }) {
-  const [city, setCity] = useState(CITIES[0].name);
+  const [city, setCity] = useState(CITIES[0]?.name);
   const [persona, setPersona] = useState('Balanced');
   const [w, setW] = useState(PERSONAS.Balanced);
   const [ltr, setLtr] = useState(null);
@@ -47,7 +47,9 @@ export default function Ranking({ run, resolved }) {
         <Card>
           <h3><Brain size={16} color="#5b5bf6" /> Learn from bookings</h3>
           <p className="sub">Simulates 900 search sessions in which travellers book according to hidden preferences, then learns ranking weights by comparing each booked hotel with the ones shown alongside it (RankNet-style). Results are scored on held-out sessions.</p>
-          <button className="btn primary" onClick={train} disabled={training}><Brain size={14} />{training ? 'Training…' : ltr ? 'Retrain' : 'Train ranker'}</button>
+          {run.live
+            ? <div className="small dim" style={{ lineHeight: 1.6 }}>Not available on live data: learning needs real booking logs, and Lumina does not make any up. Switch Data to Simulation to see the learner work.</div>
+            : <button className="btn primary" onClick={train} disabled={training}><Brain size={14} />{training ? 'Training…' : ltr ? 'Retrain' : 'Train ranker'}</button>}
           {ltr && (
             <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} style={{ marginTop: 14 }}>
               <div className="row between small"><span>Ranking quality (NDCG@10) · default “Balanced” weights</span><b>{ltr.baseline.toFixed(3)}</b></div>

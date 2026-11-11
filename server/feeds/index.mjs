@@ -5,8 +5,13 @@ import { capByRichness } from './normalize.mjs';
 import { osm } from './sources/osm.mjs';
 import { wikidata } from './sources/wikidata.mjs';
 import { wikivoyage } from './sources/wikivoyage.mjs';
+import { tbo } from './sources/tbo.mjs';
+import { hotelbeds } from './sources/hotelbeds.mjs';
+import { amadeus } from './sources/amadeus.mjs';
+import { createFx, stay } from './pricing.mjs';
 
-export const ALL_SOURCES = [osm, wikidata, wikivoyage];
+// Content sources need no account. Pricing suppliers switch on when their keys are present in the environment.
+export const ALL_SOURCES = [osm, wikidata, wikivoyage, tbo, hotelbeds, amadeus];
 const KINDS = [{ kind: 'hotel', method: 'hotels' }, { kind: 'tour', method: 'attractions' }];
 const MAX_CITIES = 12;
 
@@ -21,6 +26,9 @@ const SCHEMA = `
   CREATE TABLE IF NOT EXISTS feed_runs (
     id INTEGER PRIMARY KEY, source TEXT NOT NULL, kind TEXT NOT NULL, city_id INTEGER NOT NULL REFERENCES feed_cities(id) ON DELETE CASCADE,
     ok INTEGER NOT NULL, count INTEGER NOT NULL, skipped INTEGER NOT NULL, dropped INTEGER NOT NULL, ms INTEGER NOT NULL, error TEXT, at INTEGER NOT NULL);
+  CREATE TABLE IF NOT EXISTS feed_rechecks (
+    id INTEGER PRIMARY KEY, source TEXT NOT NULL, ref TEXT NOT NULL, ok INTEGER NOT NULL, changed INTEGER NOT NULL,
+    quoted REAL, now REAL, ms INTEGER NOT NULL, error TEXT, at INTEGER NOT NULL);
 `;
 
 const km = (lat1, lng1, lat2, lng2) => Math.hypot((lat2 - lat1) * 111.32, (lng2 - lng1) * 111.32 * Math.cos((lat1 * Math.PI) / 180));
@@ -28,6 +36,8 @@ const km = (lat1, lng1, lat2, lng2) => Math.hypot((lat2 - lat1) * 111.32, (lng2 
 export function createFeeds({ db, env = process.env, fetchImpl, minGapMs, sleep, sources = ALL_SOURCES, maxPerSource = Number(env.LUMINA_MAX_PER_SOURCE) || 700 } = {}) {
   db.exec(SCHEMA);
   const http = makeHttp({ fetchImpl, minGapMs, sleep });
+  const fx = createFx({ db, http });
+  const ctx = { http, env, fx };
   const q = {
     cities: db.prepare('SELECT * FROM feed_cities ORDER BY added_at, id'),
     city: db.prepare('SELECT * FROM feed_cities WHERE id = ?'),
@@ -41,6 +51,9 @@ export function createFeeds({ db, env = process.env, fetchImpl, minGapMs, sleep,
     logRun: db.prepare('INSERT INTO feed_runs (source, kind, city_id, ok, count, skipped, dropped, ms, error, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'),
     runs: db.prepare('SELECT * FROM feed_runs ORDER BY id DESC LIMIT 60'),
     runStats: db.prepare('SELECT source, SUM(ok) AS ok, COUNT(*) AS n, AVG(ms) AS ms FROM feed_runs GROUP BY source'),
+    hotelRows: db.prepare("SELECT data FROM feed_records WHERE source = ? AND kind = 'hotel' AND city_id = ?"),
+    logRecheck: db.prepare('INSERT INTO feed_rechecks (source, ref, ok, changed, quoted, now, ms, error, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'),
+    recheckStats: db.prepare('SELECT source, COUNT(*) AS n, SUM(ok) AS ok, SUM(changed) AS changed, AVG(ms) AS ms FROM feed_rechecks GROUP BY source'),
   };
   const cityOf = (row) => row && { id: row.id, name: row.name, country: row.country, cc: row.cc, lat: row.lat, lng: row.lng, radiusKm: row.radius_km, osmType: row.osm_type, osmId: row.osm_id };
   const enabled = () => sources.filter((s) => s.enabled(env));
@@ -77,7 +90,7 @@ export function createFeeds({ db, env = process.env, fetchImpl, minGapMs, sleep,
   async function ingestOne(source, kind, method, city) {
     const t0 = Date.now();
     try {
-      const res = await source[method](city, { http, env });
+      const res = await source[method](city, ctx);
       const { kept, dropped } = capByRichness(res.records, maxPerSource);
       const now = Date.now();
       db.exec('BEGIN');
@@ -94,6 +107,28 @@ export function createFeeds({ db, env = process.env, fetchImpl, minGapMs, sleep,
     }
   }
 
+  /**
+   * Ask a supplier to quote a sample of its stored offers again. The share that is still available at the same
+   * price is the supplier's measured reliability; it replaces any assumed figure.
+   */
+  async function recheck(source, city, sample = Number(env.LUMINA_RECHECK_SAMPLE) || 8) {
+    if (typeof source.recheck !== 'function') return 0;
+    const offers = q.hotelRows.all(source.id, city.id).flatMap((row) => JSON.parse(row.data).offers || []).filter((o) => o.ref && o.available);
+    // Spread the sample across the list instead of always taking the first hotels.
+    const picks = offers.filter((_, i) => i % Math.max(1, Math.floor(offers.length / sample)) === 0).slice(0, sample);
+    for (const o of picks) {
+      const t0 = Date.now();
+      try {
+        const r = await source.recheck(o.ref, ctx);
+        const changed = r.available && r.price != null && Math.abs(r.price - o.priceExact) / o.priceExact > 0.01;
+        q.logRecheck.run(source.id, String(o.ref).slice(0, 200), r.available ? 1 : 0, changed ? 1 : 0, o.priceExact, r.price ?? null, Date.now() - t0, null, Date.now());
+      } catch (err) {
+        q.logRecheck.run(source.id, String(o.ref).slice(0, 200), 0, 0, o.priceExact, null, Date.now() - t0, String(err.message || err).slice(0, 200), Date.now());
+      }
+    }
+    return picks.length;
+  }
+
   async function ingestCity(city, onStep) {
     const results = [];
     // Different hosts can be fetched side by side; each source handles its own two kinds in turn.
@@ -103,6 +138,7 @@ export function createFeeds({ db, env = process.env, fetchImpl, minGapMs, sleep,
         onStep?.(`${source.name}: ${kind === 'hotel' ? 'hotels' : 'attractions'}`);
         results.push(await ingestOne(source, kind, method, city));
       }
+      if (source.kind === 'pricing') { onStep?.(`${source.name}: rechecking quotes`); await recheck(source, city); }
     }));
     return results;
   }
@@ -136,7 +172,8 @@ export function createFeeds({ db, env = process.env, fetchImpl, minGapMs, sleep,
       cities: cities.map((c) => ({ ...c, counts: counts.filter((x) => x.city_id === c.id).map((x) => ({ source: x.source, kind: x.kind, n: x.n, at: x.at })) })),
       jobs: [job, ...queue].filter(Boolean).map(publicJob), lastJob: publicJob(lastJob),
       runs: q.runs.all().map((r) => ({ source: r.source, kind: r.kind, cityId: r.city_id, ok: !!r.ok, count: r.count, skipped: r.skipped, dropped: r.dropped, ms: r.ms, error: r.error, at: r.at })),
-      maxCities: MAX_CITIES, maxPerSource,
+      maxCities: MAX_CITIES, maxPerSource, stay: stay(env), ratesAt: fx.at(),
+      rechecks: q.recheckStats.all().map((r) => ({ source: r.source, n: r.n, ok: r.ok, changed: r.changed, avgMs: Math.round(r.ms) })),
     };
   }
 
@@ -171,7 +208,9 @@ export function createFeeds({ db, env = process.env, fetchImpl, minGapMs, sleep,
       suppliers: sources.filter((s) => used.has(s.id)).map(meta),
       records, tourRecords,
       fetchHealth: stats.map((s) => ({ supplier: s.source, runs: s.n, ok: s.ok, avgMs: Math.round(s.ms) })),
-      history: [],
+      // Reliability evidence per pricing supplier: quotes asked again, how many still held, how many changed price.
+      history: q.recheckStats.all().map((r) => ({ supplier: r.source, bookings: r.n, confirmed: r.ok - r.changed, failed: r.n - r.ok, priceJumps: r.changed, avgLatency: Math.round(r.ms), basis: 'rechecks' })),
+      stay: stay(env),
       generatedAt: Date.now(),
       // Changes whenever any source is refetched, so saved review decisions can be tied to one snapshot.
       version: q.counts.all().reduce((m, x) => Math.max(m, x.at), 0),

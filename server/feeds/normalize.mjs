@@ -34,7 +34,7 @@ export function commonsImage(fileOrUrl, width = 800) {
 /** Keep the richest records when a source returns more than the cap. */
 export function capByRichness(records, cap) {
   if (records.length <= cap) return { kept: records, dropped: 0 };
-  const rich = (r) => (r.address ? 1 : 0) + (r.phone ? 1 : 0) + (r.stars ? 1 : 0) + (r.url ? 1 : 0) + (r._truth ? 2 : 0) + (r.images?.length ? 1 : 0) + (r.description ? 1 : 0);
+  const rich = (r) => (r.offers?.length ? 3 : 0) + (r.address ? 1 : 0) + (r.phone ? 1 : 0) + (r.stars ? 1 : 0) + (r.url ? 1 : 0) + (r._truth ? 2 : 0) + (r.images?.length ? 1 : 0) + (r.description ? 1 : 0);
   const kept = records.map((r, i) => ({ r, i, s: rich(r) })).sort((a, b) => b.s - a.s || a.i - b.i).slice(0, cap).map((x) => x.r);
   return { kept, dropped: records.length - cap };
 }

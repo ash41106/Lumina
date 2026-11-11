@@ -5,10 +5,10 @@ import { Card, SupplierChip, fmt, pct } from '../components/ui';
 import { SUPPLIERS } from '../engine/generator';
 import { parseRoom } from '../engine/rooms';
 
-const BOARD_LABEL = { RO: 'Room only', BB: 'Bed & breakfast', HB: 'Half board', AI: 'All inclusive' };
+const BOARD_LABEL = { RO: 'Room only', BB: 'Bed & breakfast', HB: 'Half board', FB: 'Full board', AI: 'All inclusive' };
 
 export default function Rooms({ run, resolved }) {
-  const multi = useMemo(() => resolved.entities.filter((e) => e.suppliers.length >= 3).sort((a, b) => b.suppliers.length - a.suppliers.length || b.rooms.length - a.rooms.length), [resolved]);
+  const multi = useMemo(() => resolved.entities.filter((e) => e.rooms.length && new Set(e.rooms.flatMap((r) => r.offers.map((o) => o.supplier))).size >= (run.live ? 1 : 3)).sort((a, b) => b.suppliers.length - a.suppliers.length || b.rooms.length - a.rooms.length), [resolved]);
   const [selId, setSelId] = useState(null);
   const sel = multi.find((e) => e.id === selId) || multi[0];
   const parity = useMemo(() => {
@@ -77,9 +77,14 @@ export default function Rooms({ run, resolved }) {
           </Card>
           <Card>
             <h3>Accuracy on this run</h3>
-            <p className="sub">{fmt(run.roomAcc.total)} offers checked against the generator's true room types</p>
-            <div className="row between"><span>Room type</span><b className="best">{pct(run.roomAcc.roomAcc, 2)}</b></div>
-            <div className="row between"><span>Board basis</span><b className="best">{pct(run.roomAcc.boardAcc, 2)}</b></div>
+            {run.roomAcc.labelled ? <>
+              <p className="sub">{fmt(run.roomAcc.total)} offers checked against the generator's true room types</p>
+              <div className="row between"><span>Room type</span><b className="best">{pct(run.roomAcc.roomAcc, 2)}</b></div>
+              <div className="row between"><span>Board basis</span><b className="best">{pct(run.roomAcc.boardAcc, 2)}</b></div>
+            </> : <>
+              <p className="sub">{fmt(run.roomAcc.total)} live offers parsed. Live offers carry no answer key, so accuracy cannot be scored; this is how sure the parser was.</p>
+              <div className="row between"><span>Average parse confidence</span><b className="best">{pct(run.roomAcc.confidence, 1)}</b></div>
+            </>}
           </Card>
         </div>
       </div>

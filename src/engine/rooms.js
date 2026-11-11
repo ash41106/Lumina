@@ -22,6 +22,7 @@ const VIEW = [
 ];
 const BOARD = [
   [/(all[- ]inclusive|\bai\b)/, 'AI'],
+  [/(full board|\bfb\b)/, 'FB'],
   [/(half board|\bhb\b|breakfast \+ dinner|breakfast and dinner)/, 'HB'],
   [/(breakfast|\bbb\b|b&b)/, 'BB'],
   [/(room only|\bro\b)/, 'RO'],

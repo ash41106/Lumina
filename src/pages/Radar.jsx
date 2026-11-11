@@ -4,9 +4,9 @@ import { Radar as RadarIcon, ShieldAlert, Target, TrendingDown } from 'lucide-re
 import { Card, Kpi, Bar, SupplierChip, fmt, pct } from '../components/ui';
 import { SUPPLIERS } from '../engine/generator';
 
-const BOARD = { RO: 'Room only', BB: 'Breakfast', HB: 'Half board', AI: 'All inclusive' };
+const BOARD = { RO: 'Room only', BB: 'Breakfast', HB: 'Half board', FB: 'Full board', AI: 'All inclusive' };
 
-export default function Radar({ resolved }) {
+export default function Radar({ resolved, run }) {
   const { anomalies, anomalyEval: ev } = resolved;
   const list = useMemo(() => [...anomalies].sort((a, b) => Math.abs(Math.log(b.ratio)) - Math.abs(Math.log(a.ratio))), [anomalies]);
   const low = anomalies.filter((a) => a.kind === 'low');
@@ -19,8 +19,12 @@ export default function Radar({ resolved }) {
       <div className="grid g4">
         <Kpi icon={ShieldAlert} label="Prices held back" value={anomalies.length} hint="Excluded from comparison, ranking and routing" color="#f43f5e" />
         <Kpi icon={TrendingDown} label="Fake bargains stopped" value={fakeDeals} hint="Hotels that would have shown a wrong lowest price" color="#f59e0b" delay={0.05} />
-        <Kpi icon={Target} label="Flags that were real errors" value={ev.precision * 100} decimals={0} suffix="%" hint={`${ev.hit} of ${ev.flagged} flags`} color="#10b981" delay={0.1} />
-        <Kpi icon={RadarIcon} label="Injected errors caught" value={ev.recall * 100} decimals={0} suffix="%" hint={`${ev.hit} of ${ev.injected} errors in the feeds`} delay={0.15} />
+        {run.live
+          ? <Kpi icon={Target} label="Suppliers with a held-back price" value={new Set(anomalies.map((a) => a.supplier)).size} hint="Live feeds have no answer key, so flags are shown for review" color="#10b981" delay={0.1} />
+          : <Kpi icon={Target} label="Flags that were real errors" value={ev.precision * 100} decimals={0} suffix="%" hint={`${ev.hit} of ${ev.flagged} flags`} color="#10b981" delay={0.1} />}
+        {run.live
+          ? <Kpi icon={RadarIcon} label="Offers checked" value={run.roomAcc.total} hint="Every live offer is compared with the same room elsewhere" delay={0.15} />
+          : <Kpi icon={RadarIcon} label="Injected errors caught" value={ev.recall * 100} decimals={0} suffix="%" hint={`${ev.hit} of ${ev.injected} errors in the feeds`} delay={0.15} />}
       </div>
       <div className="grid g12">
         <Card>
@@ -29,7 +33,7 @@ export default function Radar({ resolved }) {
           <p className="sub" style={{ lineHeight: 1.65 }}>Because rooms are already mapped across suppliers, Lumina can compare each price with the <b>same room on the same board from other suppliers</b>. Where only one supplier sells the room, it compares with the rest of that hotel. Prices far outside the expected range are held back, not deleted.</p>
           <div className="small dim" style={{ margin: '12px 0 6px' }}>Held-back prices by supplier</div>
           {bySup.map((s, i) => <Bar key={s.id} label={s.name} value={s.n} max={max} text={s.n} color={s.color} delay={i * 0.05} />)}
-          <p className="small dim" style={{ marginTop: 10 }}>The simulated feeds contain a small share of deliberately wrong prices. The detector does not know which ones; the two accuracy figures above are measured afterwards.</p>
+          {!run.live && <p className="small dim" style={{ marginTop: 10 }}>The simulated feeds contain a small share of deliberately wrong prices. The detector does not know which ones; the two accuracy figures above are measured afterwards.</p>}
         </Card>
         <Card>
           <h3>Held-back prices · {anomalies.length}</h3>

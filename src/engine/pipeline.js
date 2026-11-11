@@ -53,7 +53,9 @@ export async function runPipeline(config, onProgress, realHotels = null, catalog
   await step(6);
   const reliability = {};
   const supplierHistory = world.history.map((h) => {
-    const a = 1 + h.confirmed, b = 1 + h.failed;
+    // Anything that did not confirm as quoted counts against the supplier: on live data that includes a quote
+    // that came back at a different price, not only one that was gone.
+    const a = 1 + h.confirmed, b = 1 + Math.max(h.failed, h.bookings - h.confirmed);
     const mean = a / (a + b);
     const sd = Math.sqrt((a * b) / ((a + b) ** 2 * (a + b + 1)));
     reliability[h.supplier] = mean;

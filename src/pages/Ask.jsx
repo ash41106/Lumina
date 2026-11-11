@@ -4,7 +4,7 @@ import { ArrowRight, Clock, MapPin, ShieldCheck, Sparkles, Star } from 'lucide-r
 import { Card, SupplierChip, fmt } from '../components/ui';
 import { ask, EXAMPLES } from '../engine/ask';
 
-const BOARD = { RO: 'Room only', BB: 'Breakfast', HB: 'Half board', AI: 'All inclusive' };
+const BOARD = { RO: 'Room only', BB: 'Breakfast', HB: 'Half board', FB: 'Full board', AI: 'All inclusive' };
 const T = { shared: 'Shared transfer', private: 'Private transfer' }, M = { lunch: 'Lunch', dinner: 'Dinner', bbq: 'BBQ dinner' }, K = { skip: 'Skip-the-line', vip: 'VIP access' };
 
 export default function Ask({ run, resolved }) {

@@ -187,7 +187,7 @@ test('feeds API: reading is open, changing the catalogue needs an account, jobs 
     const status = (await call('GET', '/api/feeds/status')).json;
     assert.equal(status.lastJob.state, 'done');
     assert.equal(status.cities[0].counts.filter((c) => c.kind === 'hotel').reduce((a, c) => a + c.n, 0), 6);
-    assert.deepEqual(status.sources.map((s) => [s.id, s.enabled]), [['osm', true], ['wikidata', true], ['wikivoyage', true]]);
+    assert.deepEqual(status.sources.filter((s) => s.enabled).map((s) => s.id), ['osm', 'wikidata', 'wikivoyage'], 'with no keys, only the open sources are on');
     assert.equal((await call('GET', '/api/feeds/catalogue')).json.records.length, 6);
     assert.equal((await call('DELETE', '/api/feeds/cities', { cityId: added.json.city.id }, cookie)).status, 200);
     assert.equal((await call('GET', '/api/feeds/catalogue')).json.records.length, 0, 'removing a city removes its records');

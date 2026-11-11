@@ -4,3 +4,4 @@ server/data
 tests/screenshots
 tools/.venv
 __pycache__
+.env

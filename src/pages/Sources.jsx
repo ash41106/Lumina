@@ -59,10 +59,10 @@ export default function Sources({ feed }) {
 
       <Card>
         <h3>Connected sources</h3>
-        <p className="sub">Content sources supply names, addresses, coordinates, phones, photos and descriptions. Pricing suppliers add rooms, rates, cancellation and payment terms once their API keys are set on the server.</p>
+        <p className="sub">Content sources supply names, addresses, coordinates, phones, photos and descriptions. Pricing suppliers add rooms, rates, cancellation and payment terms once their API keys are set in the server's <span className="mono">.env</span> file. Every pricing supplier is asked for the same stay ({status.stay.checkIn}, {status.stay.nights} night{status.stay.nights > 1 ? 's' : ''}, {status.stay.adults} adults) and prices are converted to US dollars at the day's rate, so they can be compared.</p>
         <div style={{ overflowX: 'auto' }}>
           <table data-testid="sources-table">
-            <thead><tr><th>Source</th><th>Supplies</th><th>Status</th><th style={{ textAlign: 'right' }}>Hotels</th><th style={{ textAlign: 'right' }}>Attractions</th><th>Last fetch</th><th>Licence</th></tr></thead>
+            <thead><tr><th>Source</th><th>Supplies</th><th>Status</th><th style={{ textAlign: 'right' }}>Hotels</th><th style={{ textAlign: 'right' }}>Attractions</th><th>Last fetch</th><th title="A sample of each supplier's quotes is asked again after every fetch">Quotes rechecked</th><th>Licence</th></tr></thead>
             <tbody>
               {status.sources.map((s) => {
                 const r = lastRun(s.id);
@@ -76,6 +76,7 @@ export default function Sources({ feed }) {
                     <td style={{ textAlign: 'right' }}>{fmt(total(s.id, 'hotel'))}</td>
                     <td style={{ textAlign: 'right' }}>{fmt(total(s.id, 'tour'))}</td>
                     <td className="small">{r ? (r.ok ? `OK · ${ago(r.at)}` : <span className="bad-text">Failed · {ago(r.at)}</span>) : '—'}</td>
+                    <td className="small">{(() => { const k = status.rechecks.find((x) => x.source === s.id); return k ? `${k.ok - k.changed} of ${k.n} held` : s.kind === 'pricing' ? '—' : 'n/a'; })()}</td>
                     <td className="small"><a href={s.homepage} target="_blank" rel="noreferrer">{s.licence}</a></td>
                   </tr>
                 );

@@ -5,7 +5,7 @@ import { Card, Kpi, SupplierChip, fmt, pct } from '../components/ui';
 import { simulateRouting, STRATEGIES } from '../engine/routing';
 import { TrendingUp, LifeBuoy, Coins } from 'lucide-react';
 
-const BOARD = { RO: 'Room only', BB: 'Breakfast', HB: 'Half board', AI: 'All inclusive' };
+const BOARD = { RO: 'Room only', BB: 'Breakfast', HB: 'Half board', FB: 'Full board', AI: 'All inclusive' };
 
 export default function Routing({ run, resolved }) {
   const [markup, setMarkup] = useState(0.08);
@@ -16,6 +16,7 @@ export default function Routing({ run, resolved }) {
 
   return (
     <div className="grid" style={{ gap: 16 }}>
+      {run.live && <div className="source-note"><GitBranch size={15} /><span><b>Projection.</b> Prices and suppliers here are live. Booking outcomes are simulated from each supplier's measured quote-recheck rate, because Lumina does not place real bookings.</span></div>}
       <div className="grid g3">
         <Kpi icon={TrendingUp} label="Booking conversion with Lumina" value={lumina.conversion * 100} decimals={1} suffix="%" hint={`${pct(cheapest.conversion)} when only the cheapest supplier is tried`} color="#10b981" />
         <Kpi icon={LifeBuoy} label="Bookings rescued by failover" value={lumina.rescued} hint={`out of ${fmt(sim.sessions)} simulated bookings`} color="#f59e0b" delay={0.05} />
