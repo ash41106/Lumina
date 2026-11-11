@@ -5,6 +5,7 @@ import http from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
 import { randomBytes, scrypt, timingSafeEqual, createHash } from 'node:crypto';
 import { promisify } from 'node:util';
+import { createFeeds } from './feeds/index.mjs';
 
 const scryptAsync = promisify(scrypt);
 const COOKIE = 'lumina_session';
@@ -41,12 +42,13 @@ function validateWorkspace(d) {
   const entries = Object.entries(ov);
   if (entries.length > 5000) throw new HttpError(400, 'Too many review decisions');
   for (const [k, v] of entries) if (!/^\d+-\d+$/.test(k) || (v !== 'yes' && v !== 'no')) throw new HttpError(400, 'Invalid review decision');
-  if (c.source !== undefined && c.source !== 'generated' && c.source !== 'real') throw new HttpError(400, 'Invalid data source');
+  if (c.source !== undefined && c.source !== 'generated' && c.source !== 'real' && c.source !== 'live') throw new HttpError(400, 'Invalid data source');
   return { config: { seed: c.seed, hotelsPerCity: c.hotelsPerCity, noise: c.noise, source: c.source || 'generated' }, threshold: d.threshold, overrides: ov };
 }
 
-export function createApp({ dbPath = ':memory:', secureCookies = false } = {}) {
+export function createApp({ dbPath = ':memory:', secureCookies = false, feeds: feedOptions = {} } = {}) {
   const db = new DatabaseSync(dbPath);
+  db.exec('PRAGMA busy_timeout = 5000');
   db.exec(`
     PRAGMA foreign_keys = ON;
     CREATE TABLE IF NOT EXISTS users (
@@ -75,6 +77,7 @@ export function createApp({ dbPath = ':memory:', secureCookies = false } = {}) {
     saveWorkspace: db.prepare('INSERT INTO workspaces (user_id, data, updated_at) VALUES (?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at'),
   };
   q.purgeSessions.run(Date.now());
+  const feeds = createFeeds({ db, ...feedOptions });
 
   const fails = new Map(); // login throttling, keyed by ip + email
   const throttleKey = (req, email) => `${req.socket.remoteAddress}|${email}`;
@@ -179,6 +182,31 @@ export function createApp({ dbPath = ':memory:', secureCookies = false } = {}) {
       q.saveWorkspace.run(user.id, JSON.stringify(data), now);
       send(res, 200, { ok: true, updatedAt: now });
     },
+    // ---- live catalogue: open data is readable by anyone, changing it needs an account
+    'GET /api/feeds/status': async (_req, res) => send(res, 200, feeds.status()),
+    'GET /api/feeds/catalogue': async (_req, res) => send(res, 200, feeds.catalogue()),
+    'POST /api/feeds/cities': async (req, res) => {
+      auth(req);
+      const name = str((await readBody(req)).name).trim().replace(/\s+/g, ' ');
+      if (name.length < 2 || name.length > 80) throw new HttpError(400, 'Enter a city name', 'name');
+      let added;
+      try { added = await feeds.addCity(name); }
+      catch (err) { throw new HttpError(err.status === 404 ? 404 : err.status === 409 ? 409 : 502, err.status ? err.message : 'The geocoding service did not answer. Try again in a moment.', 'name'); }
+      if (added.created) feeds.enqueue(added.city);
+      send(res, added.created ? 202 : 200, added);
+    },
+    'POST /api/feeds/refresh': async (req, res) => {
+      auth(req);
+      const city = feeds.city(Number((await readBody(req)).cityId));
+      if (!city) throw new HttpError(404, 'City not found');
+      feeds.enqueue(city);
+      send(res, 202, { ok: true });
+    },
+    'DELETE /api/feeds/cities': async (req, res) => {
+      auth(req);
+      if (!feeds.removeCity(Number((await readBody(req)).cityId))) throw new HttpError(404, 'City not found');
+      send(res, 200, { ok: true });
+    },
     'GET /api/health': async (_req, res) => send(res, 200, { ok: true }),
   };
 
@@ -195,5 +223,6 @@ export function createApp({ dbPath = ':memory:', secureCookies = false } = {}) {
     }
   });
   server.on('close', () => db.close());
+  server.feeds = feeds;
   return server;
 }

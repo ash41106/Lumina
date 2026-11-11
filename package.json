@@ -8,7 +8,8 @@
     "build": "vite build",
     "preview": "vite preview",
     "api": "node server/index.mjs",
-    "test": "node --test tests/engine.test.mjs tests/api.test.mjs",
+    "ingest": "node tools/ingest.mjs",
+    "test": "node --test tests/engine.test.mjs tests/api.test.mjs tests/feeds.test.mjs",
     "test:e2e": "node tests/e2e.mjs"
   },
   "dependencies": {

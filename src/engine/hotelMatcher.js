@@ -1,5 +1,5 @@
 // Probabilistic hotel entity resolution (Fellegi–Sunter) with label-free EM training.
-import { nameTokens, addrTokens, TYPE_WORDS, softSim, trigrams, jaccard, haversine, digits } from './text.js';
+import { nameTokens, addrTokens, TYPE_WORDS, softSim, trigrams, jaccard, jaroWinkler, haversine, digits } from './text.js';
 import { makeRng } from './random.js';
 
 export const FEATURES = [
@@ -24,13 +24,30 @@ export function prepare(records) {
     const d = digits(r.phone);
     r._phone = d.length >= 8 ? d.slice(-8) : null;
   }
+  // How unusual each name word is. "Ibis" or "Raffles" says far more about identity than "Mall" or "Beach".
+  const df = new Map();
+  for (const r of records) for (const t of new Set(r._core)) df.set(t, (df.get(t) || 0) + 1);
+  // Words found in more than 4% of names ("beach", "grand", "apartments") are too common to tell hotels apart.
+  const floor = Math.log(1 + 1 / 0.04);
+  for (const r of records) { r._idf = r._core.map((t) => Math.log(1 + records.length / df.get(t))); r._idfFloor = floor; }
   return records;
+}
+
+/**
+ * True when each name carries a distinctive word the other lacks ("Ibis Mall of the Emirates" vs
+ * "Novotel Mall of the Emirates"). One-sided extras ("Metropolitan" vs "Metropolitan Hotel Dubai") are fine.
+ */
+function nameConflict(a, b) {
+  const extra = (x, y) => x._core.some((t, k) => x._idf[k] >= x._idfFloor && (t.length > 2 || /\d/.test(t))
+    && !y._core.some((u) => u === t || (t.length > 3 && u.length > 3 && jaroWinkler(t, u) >= 0.88)));
+  return extra(a, b) && extra(b, a);
 }
 
 export function compare(a, b) {
   const nameS = softSim(a._core, b._core, a._tri, b._tri);
   const dist = haversine(a.lat, a.lng, b.lat, b.lng);
   const typeJ = jaccard(a._type, b._type);
+  const conflict = nameS < 0.97 && nameConflict(a, b);
   let addrS = null, addrL = null;
   if (a._addrTri && b._addrTri) {
     addrS = jaccard(a._addrTri, b._addrTri);
@@ -38,14 +55,14 @@ export function compare(a, b) {
     addrL = numEq && addrS >= 0.55 ? 0 : addrS >= 0.5 ? 1 : addrS >= 0.3 || numEq ? 2 : 3;
   }
   const lv = {
-    name: nameS >= 0.97 ? 0 : nameS >= 0.9 ? 1 : nameS >= 0.8 ? 2 : nameS >= 0.65 ? 3 : 4,
+    name: conflict ? 4 : nameS >= 0.97 ? 0 : nameS >= 0.9 ? 1 : nameS >= 0.8 ? 2 : nameS >= 0.65 ? 3 : 4,
     type: typeJ === 1 ? 0 : typeJ > 0 ? 1 : 2,
     geo: dist < 75 ? 0 : dist < 250 ? 1 : dist < 800 ? 2 : dist < 3000 ? 3 : 4,
     addr: addrL,
     phone: a._phone && b._phone ? (a._phone === b._phone ? 0 : 1) : null,
     stars: a.stars && b.stars ? (a.stars === b.stars ? 0 : Math.abs(a.stars - b.stars) === 1 ? 1 : 2) : null,
   };
-  return { lv, raw: { name: nameS, dist, addr: addrS, type: typeJ } };
+  return { lv, raw: { name: nameS, dist, addr: addrS, type: typeJ, conflict } };
 }
 
 /** Candidate generation: spatial grid + name-token blocking (catches geocoding failures). */
@@ -97,16 +114,21 @@ function estimateU(records, seed) {
   return counts.map((c) => { const t = c.reduce((a, b) => a + b, 0); return c.map((x) => x / t); });
 }
 
-export function trainEM(records, pairs, seed, iterations = 25) {
+export function trainEM(records, pairs, seed, iterations = 25, { updateU = true } = {}) {
   const comps = pairs.map(([i, j]) => compare(records[i], records[j]));
-  const u = estimateU(records, seed);
+  let u = estimateU(records, seed);
+  // A listing can only match a handful of others (about one per other supplier), so the share of candidate
+  // pairs that are true matches has a hard ceiling. Without it, dense real-world data lets the "match" class
+  // swallow every pair of neighbouring hotels.
+  const nSup = new Set(records.map((r) => r.supplier)).size;
+  const lambdaMax = Math.min(0.9, (records.length * Math.max(1, (nSup - 1) / 2) * 1.5) / Math.max(1, comps.length));
   let m = FEATURES.map((f) => {
     const n = f.levels.length;
     const raw = Array.from({ length: n }, (_, l) => Math.pow(0.35, l));
     const t = raw.reduce((a, b) => a + b, 0);
     return raw.map((x) => x / t);
   });
-  let lambda = 0.1;
+  let lambda = Math.min(0.1, lambdaMax);
   const history = [];
   let g = new Float64Array(comps.length);
   for (let it = 0; it < iterations; it++) {
@@ -125,7 +147,14 @@ export function trainEM(records, pairs, seed, iterations = 25) {
       FEATURES.forEach((f, k) => { const l = c.lv[f.key]; if (l != null) num[k][l] += g[p]; });
     });
     m = num.map((row) => { const t = row.reduce((a, b) => a + b, 0); return row.map((x) => x / t); });
-    lambda = Math.min(0.9, Math.max(1e-4, gs / comps.length));
+    if (updateU) {
+      // Non-match levels come from the candidate pairs themselves (weighted by 1 - match probability):
+      // blocking keeps only nearby or similarly named pairs, so random pairs would overstate how rare closeness is.
+      const den = FEATURES.map((f) => new Array(f.levels.length).fill(0.5));
+      comps.forEach((c, p) => FEATURES.forEach((f, k) => { const l = c.lv[f.key]; if (l != null) den[k][l] += 1 - g[p]; }));
+      u = den.map((row) => { const t = row.reduce((a, b) => a + b, 0); return row.map((x) => x / t); });
+    }
+    lambda = Math.min(lambdaMax, Math.max(1e-4, gs / comps.length));
     history.push({ it, lambda, confidence: (ll / comps.length) * 2 });
   }
   const weights = FEATURES.map((f, k) => f.levels.map((_, l) => Math.log2(m[k][l] / u[k][l])));
@@ -186,28 +215,34 @@ export function cluster(records, scored, threshold, overrides = {}) {
   return members.filter((m) => m.length);
 }
 
+/**
+ * Pairwise precision / recall against known identities. Records without a known identity (`_truth` empty) are
+ * left out, so on live data the score covers only the listings that carry an independent cross-reference.
+ */
 export function evaluate(records, groups) {
   const c2 = (n) => (n * (n - 1)) / 2;
-  let predPairs = 0, tp = 0;
+  let predPairs = 0, tp = 0, labelled = 0;
   for (const g of groups) {
-    predPairs += c2(g.length);
     const cnt = {};
-    g.forEach((i) => (cnt[records[i]._truth] = (cnt[records[i]._truth] || 0) + 1));
-    Object.values(cnt).forEach((n) => (tp += c2(n)));
+    let n = 0;
+    g.forEach((i) => { const t = records[i]._truth; if (t != null) { cnt[t] = (cnt[t] || 0) + 1; n++; } });
+    predPairs += c2(n);
+    Object.values(cnt).forEach((k) => (tp += c2(k)));
   }
   const truthCnt = {};
-  records.forEach((r) => (truthCnt[r._truth] = (truthCnt[r._truth] || 0) + 1));
+  records.forEach((r) => { if (r._truth != null) { truthCnt[r._truth] = (truthCnt[r._truth] || 0) + 1; labelled++; } });
   const truePairs = Object.values(truthCnt).reduce((s, n) => s + c2(n), 0);
   const precision = predPairs ? tp / predPairs : 1, recall = truePairs ? tp / truePairs : 1;
-  return { precision, recall, f1: precision + recall ? (2 * precision * recall) / (precision + recall) : 0, truePairs, predPairs, tp, trueEntities: Object.keys(truthCnt).length };
+  return { precision, recall, f1: precision + recall ? (2 * precision * recall) / (precision + recall) : 0, truePairs, predPairs, tp, trueEntities: Object.keys(truthCnt).length, labelled, measurable: truePairs > 0 };
 }
 
 export function prCurve(records, scored, totalTrue) {
   const pts = [];
+  const known = scored.filter((e) => records[e.i]._truth != null && records[e.j]._truth != null);
   for (let t = 0.02; t <= 0.995; t += 0.02) {
     let pred = 0, tp = 0;
-    for (const e of scored) if (e.prob >= t) { pred++; if (records[e.i]._truth === records[e.j]._truth) tp++; }
-    pts.push({ t, precision: pred ? tp / pred : 1, recall: tp / totalTrue });
+    for (const e of known) if (e.prob >= t) { pred++; if (records[e.i]._truth === records[e.j]._truth) tp++; }
+    pts.push({ t, precision: pred ? tp / pred : 1, recall: totalTrue ? tp / totalTrue : 0 });
   }
   return pts;
 }
