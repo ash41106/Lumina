@@ -8,6 +8,7 @@ import Landing from './pages/Landing';
 import AuthPage from './pages/AuthPage';
 import Workspace from './Workspace';
 import './styles.css';
+import './editorial.css';
 
 createRoot(document.getElementById('root')).render(
   <React.StrictMode>

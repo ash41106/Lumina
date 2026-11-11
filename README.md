@@ -51,7 +51,9 @@ The scraper sends one request at a time with a pause between requests and an hon
 
 ## Interface
 
-- Light and dark theme, remembered per browser.
+- Editorial travel-site look: photo hero, large type, photo cards and a destination filter on the landing page, all driven by the live engine run.
+- Light theme by default, with a dark theme toggle remembered per browser.
+- City photos are from Wikimedia Commons; authors and licences are listed in `public/img/CREDITS.md`. Photos show the city, not the individual hotel.
 - Command palette: press `Ctrl+K` (or `⌘K`) to jump to a page, rerun the pipeline, switch data source or theme.
 
 ## Accounts
