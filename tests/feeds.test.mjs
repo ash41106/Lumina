@@ -131,7 +131,7 @@ test('ingest: a city is geocoded, every source is normalised and stored, and the
   // The engine runs on these records unchanged, and the cross-references score the result.
   const recs = prepare(cat.records);
   const em = trainEM(recs, block(recs), 1);
-  const groups = cluster(recs, em.scored, 0.5, {});
+  const groups = cluster(recs, em, 0.5, {});
   const g = groups.find((ids) => ids.some((i) => recs[i].name === 'Delmon Hotel'));
   assert.equal(g.length, 3, 'the same hotel from three sources becomes one');
   const m = evaluate(recs, groups);
@@ -226,4 +226,51 @@ test('production server: serves the built app, falls back to index.html for app 
     assert.ok(s.ms.total >= 0 && s.accuracy.labelled === 3);
     assert.equal((await fetch(base + '/api/feeds/catalogue')).headers.get('content-encoding'), 'gzip');
   } finally { await new Promise((r) => server.close(r)); }
+});
+
+test('open catalogue: unchanged data answers 304, changed data gets a new ETag, and each IP has a request budget', async () => {
+  const { fetchImpl } = stubFetch();
+  const server = createApp({ dbPath: ':memory:', feeds: { fetchImpl, env: {}, ...fast }, rateLimit: 60 });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const first = await fetch(base + '/api/feeds/catalogue');
+    const etag = first.headers.get('etag');
+    assert.ok(etag, 'the catalogue carries an ETag');
+    assert.equal((await fetch(base + '/api/feeds/catalogue', { headers: { 'If-None-Match': etag } })).status, 304, 'same data: no body sent again');
+    const { city } = await server.feeds.addCity('Dubai');
+    await server.feeds.ingestCity(city);
+    const changed = await fetch(base + '/api/feeds/catalogue', { headers: { 'If-None-Match': etag } });
+    assert.equal(changed.status, 200);
+    assert.notEqual(changed.headers.get('etag'), etag);
+    assert.equal((await changed.json()).records.length, 6);
+    // Budget 60 per minute; a catalogue read costs 10. Three reads so far = 30.
+    let status = 200;
+    for (let i = 0; i < 4 && status === 200; i++) status = (await fetch(base + '/api/feeds/catalogue')).status;
+    assert.equal(status, 429, 'too many expensive reads are refused');
+    const refused = await fetch(base + '/api/health');
+    assert.equal(refused.status, 429);
+    assert.ok(Number(refused.headers.get('retry-after')) > 0, 'says when to come back');
+  } finally { await new Promise((r) => server.close(r)); }
+});
+
+test('robustness: 2,000 malformed records never crash the engine', async () => {
+  const { prepare, block, trainEM, cluster } = await import('../src/engine/hotelMatcher.js');
+  const { parseRoom } = await import('../src/engine/rooms.js');
+  const { parseTour, matchTours } = await import('../src/engine/tours.js');
+  let seed = 7;
+  const rnd = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
+  const pick = (a) => a[Math.floor(rnd() * a.length)];
+  const junk = () => pick(['', ' ', 'Hotel', 'فندق دبي', 'โรงแรม กรุงเทพ', '🏨🏨', 'x'.repeat(5000), 'OYO 1', '(((', 'null', 'Deluxe Room, 1 King Bed', 'Hôtel Élysée']);
+  const recs = Array.from({ length: 2000 }, (_, i) => ({
+    id: `f${i % 1900}`, supplier: pick(['a', 'b', 'c']), city: pick(['Dubai', 'Paris', '']), name: junk(), address: pick([junk(), null, undefined]),
+    phone: pick(['', '+971 4 000 0000', 'abc', null]), website: pick(['', 'http://', 'https://x.example/a', null]), stars: pick([null, 0, 3, 7, -1, 'five']),
+    lat: pick([25.2 + rnd() * 0.01, null, NaN, 0]), lng: pick([55.3 + rnd() * 0.01, null, NaN, 0]), images: [], description: junk(), amenities: [], offers: [],
+  }));
+  const ready = prepare(recs.map((r) => ({ ...r, lat: Number.isFinite(r.lat) ? r.lat : 25.2, lng: Number.isFinite(r.lng) ? r.lng : 55.3 })));
+  const em = trainEM(ready, block(ready), 1);
+  const groups = cluster(ready, em, 0.8, {});
+  assert.equal(groups.reduce((s, g) => s + g.length, 0), ready.length, 'every record lands in exactly one group');
+  for (let i = 0; i < 300; i++) { parseRoom(junk()); parseTour({ title: junk(), description: junk(), city: 'X', structured: null }); }
+  matchTours(Array.from({ length: 300 }, (_, i) => ({ id: `t${i}`, supplier: pick(['a', 'b']), city: 'Paris', title: junk() || 'x', description: junk(), lat: pick([48.85, null]), lng: pick([2.35, null]), price: pick([null, 10, 0]), images: [] })));
 });

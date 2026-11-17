@@ -172,7 +172,7 @@ function Features({ live }) {
     const raw = live?.run.records.flatMap((r) => r.offers).find((o) => /^[A-Z]{3} /.test(o.rawName))?.rawName;
     if (!raw) return null;
     const p = parseRoom(raw);
-    return { raw, parsed: `${p.cls} · ${p.bed}${p.view !== 'None' ? ` · ${p.view} view` : ''} · ${p.board}` };
+    return { raw, parsed: `${p.cls} · ${p.bed === 'Unspecified' ? 'bed not stated' : p.bed}${p.view !== 'None' ? ` · ${p.view} view` : ''} · ${p.board}` };
   }, [live]);
   const sampleTour = useMemo(() => live?.run.tours.attractions.find((a) => a.variants.length >= 2 && a.suppliers >= 3), [live]);
   const best = live && [...live.run.supplierHistory].sort((a, b) => b.mean - a.mean)[0];
@@ -184,7 +184,7 @@ function Features({ live }) {
     { icon: Ticket, title: 'Tours matched, differences kept', text: 'Groups the same attraction across suppliers, but keeps packages apart when transfers, meals, ticket type or guide differ.',
       sample: sampleTour && [`${sampleTour.name}: ${sampleTour.members.length} listings → ${sampleTour.variants.length} packages`] },
     { icon: Fingerprint, title: 'Every match explained', text: 'See which fields pushed two listings together or apart. Your team reviews only the handful the model is unsure about.',
-      sample: live && [`${live.run.em.scored.filter((s) => s.prob > 0.05 && s.prob < 0.95).length} of ${fmt(live.run.em.scored.length)} pairs need a human`] },
+      sample: live && [`${fmt(live.run.em.uncertain)} of ${fmt(live.run.em.total)} pairs need a human`] },
     { icon: ListOrdered, title: 'Ranking that learns from bookings', text: 'Picks the best offer per hotel on price, flexibility and supplier reliability, then learns ranking weights from what travellers book.' },
     { icon: ShieldCheck, wide: true, title: 'Supplier scorecards', text: 'Booking reliability with honest uncertainty ranges, price win rate, content quality and location accuracy for every supplier.',
       sample: best && [`Most reliable this run: ${supplierName(best.supplier)} · ${pct(best.mean)} (${pct(best.lo)}–${pct(best.hi)})`] },

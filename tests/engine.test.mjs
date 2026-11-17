@@ -8,8 +8,9 @@ import { flagPrices } from '../src/engine/anomaly.js';
 import { simulateRouting, routePlan, applyScenario, catalogueStats } from '../src/engine/routing.js';
 import { ask, parseQuery } from '../src/engine/ask.js';
 import { jaroWinkler, haversine, nameTokens } from '../src/engine/text.js';
-import { runPipeline, resolveEntities, supplierScorecards } from '../src/engine/pipeline.js';
+import { runPipeline, resolveEntities, supplierScorecards, pairKey, entityId, overridesForRun } from '../src/engine/pipeline.js';
 import { learnToRank, buildListing, PERSONAS } from '../src/engine/ranking.js';
+import { hotelMapping, roomMapping, toCsv } from '../src/engine/export.js';
 
 const cfg = (o = {}) => ({ seed: 42, hotelsPerCity: 20, noise: 1, ...o });
 const strip = (records) => records.map((r) => { const { _truth, ...rest } = r; return { ...rest, offers: r.offers.map(({ _truthKey, _truthBoard, ...o }) => o) }; });
@@ -79,6 +80,51 @@ test('human review overrides split and merge clusters', async () => {
   const unsure = { ...sure, prob: 0.1 };
   assert.ok(!together(cluster(run.records, [unsure], 0.8, {})));
   assert.ok(together(cluster(run.records, [unsure], 0.8, { [`${sure.i}-${sure.j}`]: 'yes' })));
+});
+
+test('review decisions are keyed by listing IDs and survive a reordered catalogue', async () => {
+  const run = await runPipeline(cfg());
+  const sure = run.em.scored.find((e) => e.prob > 0.999);
+  const A = run.records[sure.i].id, B = run.records[sure.j].id;
+  assert.equal(pairKey(A, B), pairKey(B, A), 'order of the two IDs does not matter');
+  const apart = (res) => !res.groups.some((g) => g.includes(run.indexOfId.get(A)) && g.includes(run.indexOfId.get(B)));
+  assert.ok(!apart(resolveEntities(run, 0.8, {})));
+  assert.ok(apart(resolveEntities(run, 0.8, { [pairKey(A, B)]: 'no' })), 'a "different" decision splits the pair');
+  // Old position keys and decisions about listings that are gone are ignored, never misapplied.
+  assert.deepEqual(overridesForRun(run, { [`${sure.i}-${sure.j}`]: 'no', 'gone-1|gone-2': 'yes', [pairKey(A, B)]: 'maybe' }), {});
+  // Same listings in a different order: the decision still lands on the same two listings.
+  const order = run.records.map((_, i) => i).reverse();
+  const moved = { ...run, records: order.map((i) => run.records[i]) };
+  moved.indexOfId = new Map(moved.records.map((r, i) => [r.id, i]));
+  const ov = overridesForRun(moved, { [pairKey(A, B)]: 'yes' });
+  const [[k, v]] = Object.entries(ov);
+  const [x, y] = k.split('-').map(Number);
+  assert.deepEqual(new Set([moved.records[x].id, moved.records[y].id]), new Set([A, B]));
+  assert.equal(v, 'yes');
+});
+
+test('entity IDs are stable: same members give the same ID whatever their order or the run', async () => {
+  assert.equal(entityId(['b', 'a', 'c']), entityId(['c', 'a', 'b']));
+  assert.notEqual(entityId(['a', 'b']), entityId(['x', 'y']));
+  const r1 = resolveEntities(await runPipeline(cfg()), 0.8, {}), r2 = resolveEntities(await runPipeline(cfg()), 0.8, {});
+  assert.deepEqual(r1.entities.map((e) => e.id), r2.entities.map((e) => e.id));
+  assert.equal(new Set(r1.entities.map((e) => e.id)).size, r1.entities.length, 'no two entities share an ID');
+});
+
+test('mapping export: every listing once, stable entity IDs, reviewer decisions marked, valid CSV', async () => {
+  const run = await runPipeline(cfg());
+  const sure = run.em.scored.find((e) => e.prob > 0.999);
+  const overrides = { [pairKey(run.records[sure.i].id, run.records[sure.j].id)]: 'yes' };
+  const resolved = resolveEntities(run, 0.8, overrides);
+  const rows = hotelMapping(run, resolved, overrides);
+  assert.equal(rows.length, run.records.length);
+  assert.equal(new Set(rows.map((r) => r.supplier_listing_id)).size, run.records.length, 'each listing exactly once');
+  assert.equal(rows.find((r) => r.supplier_listing_id === run.records[sure.i].id).decided_by, 'reviewer');
+  assert.ok(rows.every((r) => r.decided_by === 'unmatched' ? r.confidence === null : r.confidence >= 0 && r.confidence <= 1));
+  const rooms = roomMapping(resolved);
+  assert.ok(rooms.length > 0 && rooms.every((r) => r.master_room && r.supplier_room_name));
+  const csv = toCsv([{ a: 'x, "y"', b: 'line\nbreak', c: null }]);
+  assert.equal(csv, 'a,b,c\r\n"x, ""y""","line\nbreak",\r\n');
 });
 
 test('evaluate reports perfect and degenerate clusterings correctly', () => {
@@ -157,6 +203,8 @@ test('ranking: reliable offers beat marginally cheaper unreliable ones, and LTR 
   const ltr = learnToRank(entities, cities, run.reliability, run.world.hiddenPrefs, 42);
   assert.ok(ltr.ndcgLearned > ltr.ndcgFor(PERSONAS.Balanced), 'learned weights rank better than the default');
   assert.ok(ltr.ndcgLearned >= 0.93);
+  assert.ok(ltr.ndcgLearned > ltr.baselines.cheapest + 0.05, 'learned ranking beats cheapest-first');
+  assert.ok(ltr.ndcgLearned > ltr.baselines.supplierOrder + 0.2, 'learned ranking beats the supplier order');
 });
 
 test('supplier scorecards recover the hidden reliability ordering', async () => {

@@ -46,7 +46,7 @@ for (const target of sizes) {
   const [records, tPrep] = time(() => prepare(world.records));
   const [pairs, tBlock] = time(() => block(records));
   const [em, tEm] = time(() => trainEM(records, pairs, 7));
-  const [groups, tCluster] = time(() => cluster(records, em.scored, 0.8, {}));
+  const [groups, tCluster] = time(() => cluster(records, em, 0.8, {}));
   const m = evaluate(records, groups);
   const naive = (records.length * (records.length - 1)) / 2;
   const total = tPrep + tBlock + tEm + tCluster;

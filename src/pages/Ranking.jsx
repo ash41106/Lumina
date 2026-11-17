@@ -52,6 +52,8 @@ export default function Ranking({ run, resolved }) {
             : <button className="btn primary" onClick={train} disabled={training}><Brain size={14} />{training ? 'Training…' : ltr ? 'Retrain' : 'Train ranker'}</button>}
           {ltr && (
             <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} style={{ marginTop: 14 }}>
+              <div className="row between small"><span>NDCG@10 · supplier's own order (no ranking)</span><b>{ltr.baselines.supplierOrder.toFixed(3)}</b></div>
+              <div className="row between small"><span>NDCG@10 · cheapest first</span><b>{ltr.baselines.cheapest.toFixed(3)}</b></div>
               <div className="row between small"><span>Ranking quality (NDCG@10) · default “Balanced” weights</span><b>{ltr.baseline.toFixed(3)}</b></div>
               <div className="row between small"><span>Ranking quality (NDCG@10) · learned weights</span><b className="best">{ltr.ndcgLearned.toFixed(3)} (+{pct(ltr.ndcgLearned / ltr.baseline - 1)})</b></div>
               <LineChart height={150} series={[{ points: ltr.curve.map((c) => ({ x: c.ep, y: c.ndcg })), color: '#10b981', label: 'held-out NDCG@10 by epoch' }]} xDomain={[ltr.curve[0].ep, ltr.curve[ltr.curve.length - 1].ep]} yDomain={[Math.min(ltr.baseline, ...ltr.curve.map((c) => c.ndcg)) - 0.02, 1]} />
@@ -87,6 +89,13 @@ export default function Ranking({ run, resolved }) {
                 </div>
               </div>
               <div className="bar-track" style={{ height: 5, marginTop: 8 }}><motion.div className="bar-fill" style={{ background: 'var(--grad)' }} animate={{ width: `${x.n * 100}%` }} /></div>
+              <details className="small" style={{ marginTop: 6 }}>
+                <summary className="dim" style={{ cursor: 'pointer' }}>Why this position</summary>
+                <div className="tag-list" style={{ marginTop: 6 }}>
+                  {RANK_FEATURES.map((f) => ({ f, c: (w[f.key] || 0) * x.features[f.key] })).filter((y) => y.c > 0.005).sort((a, b) => b.c - a.c)
+                    .map(({ f, c }) => <span key={f.key} className="chip" title={`${f.label}: score ${x.features[f.key].toFixed(2)} × weight ${(w[f.key] || 0).toFixed(2)}`}>{f.label} +{c.toFixed(2)}</span>)}
+                </div>
+              </details>
             </div>
             <div style={{ textAlign: 'right' }}>
               <div style={{ fontSize: 18, fontWeight: 800 }}>${fmt(x.best.price)}</div>

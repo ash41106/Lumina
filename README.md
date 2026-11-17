@@ -63,6 +63,30 @@ How live mode stays honest:
 
 Limits to know about: the three pricing adapters follow the suppliers' public API references and are tested against stubbed responses, but have not been run with real credentials yet. Routing on live data is a projection, because Lumina does not place real bookings. Learning ranking weights needs real booking logs and is offered only in the simulation.
 
+### Measured accuracy
+
+`npm run eval` reproduces every number below. It reads a copy of the live catalogue in memory and never writes to it. Figures are from the 2026-11-18 snapshot (5 cities, 6,406 hotel listings, 3,905 attraction listings).
+
+| What | How it is checked | Result |
+| --- | --- | --- |
+| Hotel matching | Wikidata IDs the matcher never reads | precision 0.823, recall 0.937, F1 0.876 |
+| Hotel matching, hand-checked | the 147 pairs where we and Wikidata disagree, checked one by one (`tests/fixtures/hotel-adjudication.mjs`) | precision 0.979, recall 0.952, F1 0.966 |
+| Attraction matching | Wikidata IDs | precision 0.968, recall 0.847, F1 0.903 |
+| Room names | 110 hand-written names, not from our generator (70 tuning + 40 held out) | 110/110 |
+| Room names, fresh | 34 more, written after tuning and scored once | **34/34** |
+| Activity texts (inclusions, "not included", duration, cancellation) | 40 hand-written listings (24 tuning + 16 held out) | 40/40 |
+| Activity texts, fresh | 16 more, written after tuning and scored once | **14/16** (94/96 fields) |
+| Human review | simulated reviewer answering the most uncertain pairs | F1 0.876 → 0.900 after 50 decisions → 0.917 after 100 |
+| Ranking (**simulated** bookings) | NDCG@10 on held-out sessions, 3 seeds | supplier order 0.69–0.71, cheapest first 0.73–0.89, learned 0.985–0.993 |
+
+Notes:
+- Raw Wikidata understates accuracy. Of the 112 merges Wikidata calls wrong, 99 are one hotel with two Wikidata items (for example "Conrad Bangkok" twice, 35 m apart). In the hand check, pairs we could not decide are scored as if Wikidata were right.
+- Weakest city: Bangkok, hand-checked F1 0.874. Most remaining misses are renamed hotels ("Swissôtel Nai Lert Park" became "Mövenpick BDMS"). 17 of the 31 real misses land in the review queue, so a person sees them.
+- The first held-out room and activity sets were looked at once, to fix two misses, so they are not fully unseen any more. That is why the fresh sets exist. Their two activity misses ("One-hour" written as a word, "Skip the ticket queue") are left unfixed on purpose, so the score stays honest.
+- Images: the same Commons photo arrives under different link forms. Lumina keeps one per file, and drops links that are not pictures (a Commons category page).
+- Feeding review decisions back into the learned weights was tried. It gave the same F1 as applying the decisions directly, so it was not kept.
+- Learning the hotel weights takes about 0.5 s for 6,406 listings, and 413 of 656,487 candidate pairs go to human review.
+
 ### Simulation
 
 Five generated supplier feeds with different naming styles, typos, wrong coordinates, missing fields, duplicates and a few deliberately wrong prices. It exists to stress-test the engine against a known answer key and to demo the pricing pages without supplier keys. The matchers never read the answer key (there is a test for this).
@@ -73,9 +97,13 @@ Five generated supplier feeds with different naming styles, typos, wrong coordin
 
 | Listings | Hotels | Pair comparisons skipped | Time | F1 |
 | --- | --- | --- | --- | --- |
-| 4,831 | 1,497 | 96.96% | 1.0 s | 0.9993 |
-| 19,533 | 5,991 | 99.23% | 4.2 s | 0.9994 |
-| 48,837 | 14,976 | 99.69% | 11.9 s | 0.9995 |
+| 4,831 | 1,502 | 96.97% | 0.3 s | 0.9983 |
+| 19,533 | 6,033 | 99.23% | 0.9 s | 0.9972 |
+| 48,837 | 15,098 | 99.69% | 2.5 s | 0.9969 |
+| 97,931 | 30,192 | 99.85% | 4.8 s | 0.9969 |
+| 200,649 | 61,880 | 99.92% | 9.8 s | 0.9969 |
+
+Measured 2026-11-18 (`npm run bench` and `npm run bench -- 100000 200000`). Time grows linearly with size; memory is about 1 GB at 200k listings.
 
 `npm run bench -- live` does the same on the live catalogue stored on your machine, and `GET /api/feeds/summary` runs the engine on the server and returns the result.
 
@@ -110,7 +138,8 @@ With the app running, `node tools/create-user.mjs <email> <password> "Full Name"
 ## Tests
 
 ```bash
-npm test            # engine, API, live-feed and pricing-supplier tests (no network needed)
+npm test            # engine, API, live-feed, pricing-supplier and hand-labelled corpus tests (no network needed)
+npm run eval        # every accuracy number in this README, on the live catalogue and the hand-labelled sets
 npm run test:e2e    # real-browser test; needs the app running and Chrome or Edge installed
 ```
 

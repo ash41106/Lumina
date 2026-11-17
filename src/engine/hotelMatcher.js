@@ -1,88 +1,267 @@
-// Probabilistic hotel entity resolution (Fellegi–Sunter) with label-free EM training.
-import { nameTokens, addrTokens, TYPE_WORDS, softSim, trigrams, jaccard, jaroWinkler, haversine, digits } from './text.js';
+// Probabilistic hotel entity resolution (Fellegi–Sunter). Weights are learned without labels (EM), inside a small
+// set of domain rules that the learning is not allowed to argue with: a clearly different name, a hotel against
+// serviced apartments, or two places kilometres apart with nothing else in common are never the same property.
+import { hotelTokens, addrTokens, TYPE_WORDS, softSim, trigrams, jaroWinkler, haversine, digits, houseNumbers, urlKey, propertyKind, cleanHotelName, imageKey, imageUrl } from './text.js';
 import { makeRng } from './random.js';
 
 export const FEATURES = [
-  { key: 'name', label: 'Name', levels: ['Exact', 'Very close', 'Close', 'Weak', 'Different'] },
+  { key: 'name', label: 'Name', levels: ['Same, distinctive name', 'Same, short or common name', 'Spelling differs', 'One adds a common word', 'One adds a distinctive word', 'Partly different', 'Different'] },
   { key: 'type', label: 'Property type', levels: ['Same', 'Overlap', 'Different'] },
+  { key: 'kind', label: 'Hotel or apartments', levels: ['Both apartments', 'Hotel vs apartments'] },
   { key: 'geo', label: 'Distance', levels: ['< 75 m', '< 250 m', '< 800 m', '< 3 km', '> 3 km'] },
-  { key: 'addr', label: 'Address', levels: ['Same', 'Similar', 'Partial', 'Different'] },
+  { key: 'addr', label: 'Address', levels: ['Same', 'Similar', 'Partial', 'Different', 'Same street, other number'] },
   { key: 'phone', label: 'Phone', levels: ['Same', 'Different'] },
+  { key: 'web', label: 'Website', levels: ['Same page', 'Same site', 'Different site'] },
   { key: 'stars', label: 'Star rating', levels: ['Same', '±1', 'Different'] },
 ];
+const F = FEATURES.length;
+const [NAME, TYPE, KIND, GEO, ADDR, PHONE, WEB, STARS] = FEATURES.map((_, k) => k);
+/** Level code for "one of the two listings does not carry this field": it adds no evidence either way. */
+const NONE = 7;
+/** A later level of these fields is never better evidence than an earlier one (further apart, less alike). */
+const ORDERED = [[NAME, 7], [TYPE, 3], [GEO, 5], [ADDR, 4], [STARS, 3]];
+const NAME_DIFFERENT = 6;
+
+export const GUARD_LABEL = {
+  name: 'Different names',
+  kind: 'A hotel and serviced apartments',
+  far: 'More than 3 km apart with no matching phone, address or website',
+};
+const GUARD_SCORE = -10; // a rule said no: far below the review band
+const REVIEW_CAP = -1.25; // different names but the same phone or web page: never merged automatically, always reviewable
+const KEEP_PROB = 0.02; // pairs below this are counted, but not kept as objects
+const MAX_WEIGHT = 12;
+// What hotel data generally looks like, before this catalogue has been read: how often each level of each field
+// turns up among listings of the same hotel (m) and of different hotels (u). With thousands of listings the data
+// outweighs these within the first pass; with a handful (one small city, a new supplier) they keep the model sane.
+const PRIOR_M = [
+  [0.34, 0.16, 0.22, 0.06, 0.14, 0.05, 0.03], [0.85, 0.10, 0.05], [0.97, 0.03], [0.72, 0.18, 0.06, 0.025, 0.015],
+  [0.55, 0.25, 0.12, 0.06, 0.02], [0.93, 0.07], [0.80, 0.12, 0.08], [0.80, 0.17, 0.03],
+];
+const PRIOR_U = [
+  [0.0005, 0.0035, 0.002, 0.004, 0.03, 0.16, 0.80], [0.45, 0.15, 0.40], [0.30, 0.70], [0.01, 0.05, 0.24, 0.45, 0.25],
+  [0.003, 0.02, 0.07, 0.85, 0.057], [0.002, 0.998], [0.003, 0.08, 0.917], [0.30, 0.45, 0.25],
+];
+const PRIOR_M_PAIRS = 2, PRIOR_U_PAIRS = 4; // how many pairs' worth of evidence the priors count for
+const RAD = Math.PI / 180, EARTH = 6371000;
+
+const bits = (x) => { let n = 0; while (x) { x &= x - 1; n++; } return n; };
+
+// ------------------------------------------------------------ preparation
+const SOFT_TYPES = ['hotel', 'resort', 'suites', 'boutique', 'apartments', 'residences'];
+const GENERIC = new Set(['the', 'and', 'hotel', 'hotels']); // present or absent, these say nothing about the kind of property
+const TYPE_FORM = { apartments: 'apartment', residences: 'residence', suites: 'suite', resorts: 'resort' };
+/** A type word with a typo ("Hoetl") is still a type word. */
+const asType = (t) => {
+  if (t.length < 5 || TYPE_WORDS.has(t) || /\d/.test(t)) return t;
+  for (const w of SOFT_TYPES) if (t[0] === w[0] && Math.abs(t.length - w.length) <= 1 && jaroWinkler(t, w) >= 0.93) return w;
+  return t;
+};
 
 export function prepare(records) {
+  const vocab = new Map(), words = [], df = [];
+  const idOf = (t) => { let id = vocab.get(t); if (id === undefined) { id = words.length; vocab.set(t, id); words.push(t); df.push(0); } return id; };
+  const hostN = new Map();
   for (const r of records) {
-    const toks = nameTokens(r.name, r.city);
-    r._core = toks.filter((t) => !TYPE_WORDS.has(t));
-    if (!r._core.length) r._core = toks;
-    r._type = new Set(toks.filter((t) => TYPE_WORDS.has(t) && t !== 'the' && t !== 'and'));
-    r._tri = trigrams(r._core.join(' '));
-    const at = addrTokens(r.address, r.city);
-    r._addrNum = at.find((t) => /^\d+$/.test(t)) || null;
-    r._addrTri = r.address ? trigrams(at.filter((t) => !/^\d{5}$/.test(t)).join(' ')) : null;
+    const toks = hotelTokens(r.name, r.city).map(asType);
+    let core = toks.filter((t) => !TYPE_WORDS.has(t));
+    if (!core.length) core = toks;
+    r._core = core.slice(0, 24);
+    r._type = new Set(toks.filter((t) => TYPE_WORDS.has(t) && !GENERIC.has(t)).map((t) => TYPE_FORM[t] || t));
+    r._apart = propertyKind(r.name).apart;
+    r._decorated = cleanHotelName(r.name) !== r.name;
+    const at = r.address ? addrTokens(r.address, r.city).filter((t) => !/^\d+[a-z]?$/.test(t)) : [];
+    r._addrNums = r.address ? houseNumbers(r.address) : [];
+    r._addrTri = at.length ? trigrams(at.join(' ')) : null;
+    if (r._addrTri && r._addrTri.size < 5) r._addrTri = null;
     const d = digits(r.phone);
     r._phone = d.length >= 8 ? d.slice(-8) : null;
+    r._url = urlKey(r.url);
+    if (r._url) hostN.set(r._url.host, (hostN.get(r._url.host) || 0) + 1);
+    r._la = r.lat * RAD; r._lo = r.lng * RAD; r._cos = Math.cos(r._la);
+    r._tid = Int32Array.from(r._core, idOf);
+    for (const id of new Set(r._tid)) df[id]++;
   }
-  // How unusual each name word is. "Ibis" or "Raffles" says far more about identity than "Mall" or "Beach".
-  const df = new Map();
-  for (const r of records) for (const t of new Set(r._core)) df.set(t, (df.get(t) || 0) + 1);
-  // Words found in more than 4% of names ("beach", "grand", "apartments") are too common to tell hotels apart.
-  const floor = Math.log(1 + 1 / 0.04);
-  for (const r of records) { r._idf = r._core.map((t) => Math.log(1 + records.length / df.get(t))); r._idfFloor = floor; }
+  // How unusual each name word is. "Ibis" or "Raffles" says far more about identity than "Park" or "Grand":
+  // words found in 1% of all names or more are too common to tell two hotels apart on their own.
+  const N = records.length || 1;
+  const common = df.map((n) => n / N >= 0.01);
+  // A word carried by no more listings than one hotel would have across all suppliers ("Armani", "Zagy").
+  const rareMax = new Set(records.map((r) => r.supplier)).size + 1;
+  const len = words.map((w) => w.length), first = words.map((w) => w.charCodeAt(0)), numeric = words.map((w) => /\d/.test(w));
+  const lex = { words, len, first, numeric, jw: new Map(), V: words.length };
+  for (const r of records) {
+    r._lex = lex;
+    // Bit k of _solid: token k is a real word or a number (not a stray "al" or "v"). Bit k of _distinct: it is also
+    // not a common word, so on its own it can tell two hotels apart.
+    let solid = 0, mask = 0;
+    r._tid.forEach((id, k) => { if (len[id] > 2 || numeric[id]) { solid |= 1 << k; if (!common[id]) mask |= 1 << k; } });
+    r._solid = solid; r._distinct = mask;
+    r._specific = bits(mask) >= 2 || r._tid.some((id, k) => (mask >> k) & 1 && df[id] <= rareMax);
+    // "Trans World" in one feed is "Transworld" in another; "JA Beach" is "Jebel Ali Beach".
+    const joins = [], acr = [];
+    for (let k = 0; k + 1 < r._core.length; k++) { const id = vocab.get(r._core[k] + r._core[k + 1]); if (id !== undefined) joins.push(k, id); }
+    for (let k = 0; k < r._core.length; k++) for (let n = 2; n <= 4 && k + n <= r._core.length; n++) {
+      const part = r._core.slice(k, k + n);
+      if (part.some((t) => /\d/.test(t))) break;
+      const id = vocab.get(part.map((t) => t[0]).join(''));
+      if (id !== undefined && !common[id]) acr.push(k, n, id);
+    }
+    r._joins = joins; r._acr = acr;
+    // A bare home page shared by many listings is a chain or a booking site, not this hotel's own page.
+    r._urlOwn = r._url ? r._url.key !== r._url.host || hostN.get(r._url.host) <= 2 : false;
+  }
   return records;
 }
 
-/**
- * True when each name carries a distinctive word the other lacks ("Ibis Mall of the Emirates" vs
- * "Novotel Mall of the Emirates"). One-sided extras ("Metropolitan" vs "Metropolitan Hotel Dubai") are fine.
- */
-function nameConflict(a, b) {
-  const extra = (x, y) => x._core.some((t, k) => x._idf[k] >= x._idfFloor && (t.length > 2 || /\d/.test(t))
-    && !y._core.some((u) => u === t || (t.length > 3 && u.length > 3 && jaroWinkler(t, u) >= 0.88)));
-  return extra(a, b) && extra(b, a);
+// ------------------------------------------------------------ comparison
+function fuzzyToken(lex, x, y) {
+  if (lex.numeric[x] || lex.numeric[y] || lex.len[x] < 4 || lex.len[y] < 4 || lex.first[x] !== lex.first[y] || Math.abs(lex.len[x] - lex.len[y]) > 2) return false;
+  const key = x < y ? x * lex.V + y : y * lex.V + x;
+  let hit = lex.jw.get(key);
+  if (hit === undefined) { hit = jaroWinkler(lex.words[x], lex.words[y]) >= 0.9; lex.jw.set(key, hit); }
+  return hit;
 }
+
+/**
+ * Lines the two names up word by word and says how they differ.
+ *   0 same words, distinctive (two telling words, or one that almost no other listing uses)
+ *   1 same words, short or common ("Park Hotel", "Premier Inn")
+ *   2 same words with a spelling difference · 3 one name adds only common words · 4 one name adds a distinctive word
+ *   5 both add words, but only stray short ones on one side · 6 different (each name has a real word the other lacks)
+ */
+
+function nameLevel(a, b) {
+  const A = a._tid, B = b._tid, nA = A.length, nB = B.length, lex = a._lex;
+  const fullA = nA >= 31 ? -1 : (1 << nA) - 1, fullB = nB >= 31 ? -1 : (1 << nB) - 1;
+  let usedA = 0, usedB = 0, exact = 0, soft = 0;
+  for (let i = 0; i < nA; i++) for (let j = 0; j < nB; j++) if (!((usedB >> j) & 1) && A[i] === B[j]) { usedA |= 1 << i; usedB |= 1 << j; exact++; break; }
+  if (usedA === fullA && usedB === fullB) return a._specific ? 0 : 1;
+  if (usedA !== fullA && usedB !== fullB) {
+    for (let i = 0; i < nA; i++) {
+      if ((usedA >> i) & 1) continue;
+      for (let j = 0; j < nB; j++) if (!((usedB >> j) & 1) && fuzzyToken(lex, A[i], B[j])) { usedA |= 1 << i; usedB |= 1 << j; soft++; break; }
+    }
+    // Two words written as one, and initials standing for several words, in either direction.
+    for (const [x, y, X, Y] of [[a, b, 0, 1], [b, a, 1, 0]]) {
+      let ux = X ? usedB : usedA, uy = Y ? usedB : usedA;
+      const T = y._tid;
+      for (let q = 0; q < x._joins.length; q += 2) {
+        const k = x._joins[q];
+        if ((ux >> k) & 3) continue;
+        for (let j = 0; j < T.length; j++) if (!((uy >> j) & 1) && T[j] === x._joins[q + 1]) { ux |= 3 << k; uy |= 1 << j; soft++; break; }
+      }
+      for (let q = 0; q < x._acr.length; q += 3) {
+        const k = x._acr[q], span = ((1 << x._acr[q + 1]) - 1) << k;
+        if (ux & span) continue;
+        for (let j = 0; j < T.length; j++) if (!((uy >> j) & 1) && T[j] === x._acr[q + 2]) { ux |= span; uy |= 1 << j; soft++; break; }
+      }
+      if (X) { usedB = ux; usedA = uy; } else { usedA = ux; usedB = uy; }
+    }
+    if (usedA === fullA && usedB === fullB) return 2;
+  }
+  // Sharing nothing, or nothing but a stray short word ("JB Hotel" against "Belllo Hotel JB Central"), is not a shared name.
+  if ((!exact && !soft) || !(a._solid & usedA)) return 6;
+  const restA = ~usedA & fullA, restB = ~usedB & fullB;
+  if (!restA || !restB) return (a._distinct & restA) || (b._distinct & restB) ? 4 : 3;
+  // "Hyatt House" against "Hyatt Regency", "Mercure … on Stevens" against "Novotel … on Stevens": a word swapped for
+  // another is a different property however common either word is.
+  return (a._solid & restA) && (b._solid & restB) ? 6 : 5;
+}
+
+function addrLevel(a, b) {
+  const x = a._addrTri, y = b._addrTri;
+  if (!x || !y) return NONE;
+  const [s, l] = x.size <= y.size ? [x, y] : [y, x];
+  let inter = 0;
+  for (const t of s) if (l.has(t)) inter++;
+  // Share of the shorter address found in the longer one: "12 Al Rigga Rd" inside "12 Al Rigga Road, Deira, 12345".
+  const cont = inter / s.size;
+  const na = a._addrNums, nb = b._addrNums;
+  const both = na.length > 0 && nb.length > 0;
+  const shared = both && na.some((n) => nb.includes(n));
+  if (cont >= 0.75) return shared ? 0 : both ? 4 : 1;
+  if (cont >= 0.45) return shared ? 1 : 2;
+  return shared && cont >= 0.3 ? 2 : 3;
+}
+
+const metres = (a, b) => { const dy = a._la - b._la, dx = (a._lo - b._lo) * (a._cos + b._cos) * 0.5; return EARTH * Math.sqrt(dy * dy + dx * dx); };
+
+/** Compares two prepared listings and packs the level of every field into one integer (3 bits per field). */
+function levelCode(a, b) {
+  const dist = metres(a, b);
+  let inter = 0;
+  for (const t of a._type) if (b._type.has(t)) inter++;
+  const union = a._type.size + b._type.size - inter;
+  const type = union === 0 || inter === union ? 0 : inter > 0 ? 1 : 2;
+  const kind = a._apart ? (b._apart ? 0 : 1) : b._apart ? 1 : NONE;
+  const name = nameLevel(a, b);
+  let geo = dist < 75 ? 0 : dist < 250 ? 1 : dist < 800 ? 2 : dist < 3000 ? 3 : 4;
+  // Resorts and large complexes are mapped at different gates by different sources. When two listings carry the same
+  // distinctive name, a few hundred metres between them is not counted as evidence against.
+  if (name === 0 && (geo === 1 || geo === 2)) geo = NONE;
+  const phone = a._phone && b._phone ? (a._phone === b._phone ? 0 : 1) : NONE;
+  let web = NONE;
+  if (a._url && b._url) web = a._url.key === b._url.key ? (a._urlOwn && b._urlOwn ? 0 : 1) : a._url.host === b._url.host ? 1 : 2;
+  const stars = a.stars && b.stars ? (a.stars === b.stars ? 0 : Math.abs(a.stars - b.stars) === 1 ? 1 : 2) : NONE;
+  return name | (type << 3) | (kind << 6) | (geo << 9) | (addrLevel(a, b) << 12) | (phone << 15) | (web << 18) | (stars << 21);
+}
+const unpack = (code) => { const lv = new Array(F); for (let k = 0; k < F; k++) lv[k] = (code >> (3 * k)) & 7; return lv; };
+
+/** Which rule, if any, forbids this pair. Decided from the field levels alone, so it is the same for every pair that looks alike. */
+function guardOf(lv) {
+  const confirmed = lv[PHONE] === 0 || lv[WEB] === 0;
+  if (lv[KIND] === 1) return 'kind';
+  if (lv[NAME] === NAME_DIFFERENT && !confirmed) return 'name';
+  if (lv[GEO] === 4 && !confirmed && lv[ADDR] !== 0) return 'far';
+  return null;
+}
+
+const lvObject = (lv) => Object.fromEntries(FEATURES.map((f, k) => [f.key, lv[k] === NONE ? null : lv[k]]));
 
 export function compare(a, b) {
-  const nameS = softSim(a._core, b._core, a._tri, b._tri);
-  const dist = haversine(a.lat, a.lng, b.lat, b.lng);
-  const typeJ = jaccard(a._type, b._type);
-  const conflict = nameS < 0.97 && nameConflict(a, b);
-  let addrS = null, addrL = null;
-  if (a._addrTri && b._addrTri) {
-    addrS = jaccard(a._addrTri, b._addrTri);
-    const numEq = a._addrNum && a._addrNum === b._addrNum;
-    addrL = numEq && addrS >= 0.55 ? 0 : addrS >= 0.5 ? 1 : addrS >= 0.3 || numEq ? 2 : 3;
-  }
-  const lv = {
-    name: conflict ? 4 : nameS >= 0.97 ? 0 : nameS >= 0.9 ? 1 : nameS >= 0.8 ? 2 : nameS >= 0.65 ? 3 : 4,
-    type: typeJ === 1 ? 0 : typeJ > 0 ? 1 : 2,
-    geo: dist < 75 ? 0 : dist < 250 ? 1 : dist < 800 ? 2 : dist < 3000 ? 3 : 4,
-    addr: addrL,
-    phone: a._phone && b._phone ? (a._phone === b._phone ? 0 : 1) : null,
-    stars: a.stars && b.stars ? (a.stars === b.stars ? 0 : Math.abs(a.stars - b.stars) === 1 ? 1 : 2) : null,
-  };
-  return { lv, raw: { name: nameS, dist, addr: addrS, type: typeJ, conflict } };
+  const lv = unpack(levelCode(a, b));
+  return { lv: lvObject(lv), guard: guardOf(lv), raw: { dist: haversine(a.lat, a.lng, b.lat, b.lng) } };
 }
 
-/** Candidate generation: spatial grid + name-token blocking (catches geocoding failures). */
+// ------------------------------------------------------------ candidate pairs
+/** Candidate pairs as sorted numbers (i · n + j, i < j): a few bytes per pair, and any pair can be found by binary search. */
+export class PairList {
+  constructor(keys, n) { this.keys = keys; this.n = n; }
+  get length() { return this.keys.length; }
+  first(k) { return Math.floor(this.keys[k] / this.n); }
+  second(k) { return this.keys[k] % this.n; }
+  indexOf(a, b) {
+    const want = a < b ? a * this.n + b : b * this.n + a, keys = this.keys;
+    let lo = 0, hi = keys.length - 1;
+    while (lo <= hi) { const mid = (lo + hi) >> 1, v = keys[mid]; if (v === want) return mid; if (v < want) lo = mid + 1; else hi = mid - 1; }
+    return -1;
+  }
+  map(fn) { const out = new Array(this.length); for (let k = 0; k < out.length; k++) out[k] = fn([this.first(k), this.second(k)], k); return out; }
+  *[Symbol.iterator]() { for (let k = 0; k < this.length; k++) yield [this.first(k), this.second(k)]; }
+}
+
+/**
+ * Candidate generation. Listings are compared when they are close on the map, or share the start of a name word
+ * in the same city (catches wrong coordinates), or share a phone number or web page (catches renamed hotels).
+ */
 export function block(records) {
-  const grid = new Map(), tok = new Map();
-  const cell = (x) => Math.floor(x / 0.012);
-  records.forEach((r, i) => {
-    const k = `${cell(r.lat)}:${cell(r.lng)}`;
-    if (!grid.has(k)) grid.set(k, []);
-    grid.get(k).push(i);
-    for (const t of r._core) {
-      if (t.length < 3) continue;
-      const tk = `${r.city}|${t.slice(0, 4)}`;
-      if (!tok.has(tk)) tok.set(tk, []);
-      tok.get(tk).push(i);
-    }
-  });
-  const pairs = new Set();
   const N = records.length;
-  const add = (i, j) => { if (i !== j) pairs.add(i < j ? i * N + j : j * N + i); };
+  let keys = new Float64Array(1 << 16), n = 0;
+  const add = (i, j) => {
+    if (i === j) return;
+    if (n === keys.length) { const next = new Float64Array(keys.length * 2); next.set(keys); keys = next; }
+    keys[n++] = i < j ? i * N + j : j * N + i;
+  };
+  const grid = new Map(), tok = new Map(), exact = new Map();
+  const cell = (x) => Math.floor(x / 0.012);
+  const push = (map, k, i) => { const b = map.get(k); if (b) b.push(i); else map.set(k, [i]); };
+  records.forEach((r, i) => {
+    push(grid, `${cell(r.lat)}:${cell(r.lng)}`, i);
+    for (const t of r._core) if (t.length >= 3) push(tok, `${r.city}|${t.slice(0, 4)}`, i);
+    if (r._phone) push(exact, `p${r._phone}`, i);
+    if (r._url && r._urlOwn) push(exact, `u${r._url.key}`, i);
+  });
   records.forEach((r, i) => {
     const ci = cell(r.lat), cj = cell(r.lng);
     for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
@@ -90,90 +269,120 @@ export function block(records) {
       if (b) for (const j of b) if (j > i) add(i, j);
     }
   });
-  for (const ids of tok.values()) {
-    if (ids.length > 80) continue;
+  for (const [map, cap] of [[tok, 80], [exact, 20]]) for (const ids of map.values()) {
+    if (ids.length > cap) continue; // a word, number or site shared by that many listings identifies none of them
     for (let x = 0; x < ids.length; x++) for (let y = x + 1; y < ids.length; y++) add(ids[x], ids[y]);
   }
-  return [...pairs].map((p) => [Math.floor(p / N), p % N]);
+  const sorted = keys.subarray(0, n).sort();
+  let m = 0;
+  for (let k = 0; k < n; k++) if (k === 0 || sorted[k] !== sorted[k - 1]) sorted[m++] = sorted[k];
+  return new PairList(sorted.slice(0, m), N);
 }
 
+// ------------------------------------------------------------ training
 /** u-probabilities from random same-city pairs (≈ all non-matches) — no labels needed. */
 function estimateU(records, seed) {
   const rng = makeRng(seed + 7);
   const byCity = {};
   records.forEach((r, i) => (byCity[r.city] ||= []).push(i));
   const cities = Object.values(byCity);
-  const counts = FEATURES.map((f) => new Array(f.levels.length).fill(1));
-  for (let s = 0; s < 15000; s++) {
+  // On a tiny catalogue random pairs are not "almost all different hotels", so they are trusted in proportion to its size.
+  const samples = Math.min(15000, records.length * 3);
+  const counts = PRIOR_U.map((row) => row.map((p) => p * 60));
+  for (let s = 0; s < samples; s++) {
     const c = rng.pick(cities);
     const i = rng.pick(c), j = rng.pick(c);
     if (i === j) continue;
-    const { lv } = compare(records[i], records[j]);
-    FEATURES.forEach((f, k) => { if (lv[f.key] != null) counts[k][lv[f.key]]++; });
+    const lv = unpack(levelCode(records[i], records[j]));
+    for (let k = 0; k < F; k++) if (lv[k] !== NONE) counts[k][lv[k]]++;
   }
   return counts.map((c) => { const t = c.reduce((a, b) => a + b, 0); return c.map((x) => x / t); });
 }
 
-const GUARD_SCORE = -4;
+/** Evidence in bits for each level of each field, with the ordering and size limits applied. */
+function weightsOf(m, u) {
+  const w = FEATURES.map((f, k) => f.levels.map((_, l) => Math.max(-MAX_WEIGHT, Math.min(MAX_WEIGHT, Math.log2(m[k][l] / u[k][l])))));
+  for (const [k, n] of ORDERED) for (let l = 1; l < n; l++) w[k][l] = Math.min(w[k][l], w[k][l - 1]);
+  w[ADDR][4] = Math.min(w[ADDR][4], w[ADDR][2]); // the same street with another house number is never a point in favour
+  w[WEB][1] = Math.min(w[WEB][1], w[WEB][0]);
+  return w;
+}
 
+// Feeding review decisions back into EM was tried (each decision counted as 25 known pairs) and measured on the
+// live catalogue: F1 after 25-200 decisions was identical to applying the decisions as overrides only. Decisions
+// therefore act through cluster() overrides, and the weights stay label-free.
 export function trainEM(records, pairs, seed, iterations = 25, { updateU = true } = {}) {
-  const comps = pairs.map(([i, j]) => compare(records[i], records[j]));
+  if (!(pairs instanceof PairList)) pairs = new PairList(Float64Array.from(pairs, ([i, j]) => (i < j ? i * records.length + j : j * records.length + i)).sort(), records.length);
+  const n = pairs.length;
+  // Many pairs share the same combination of field levels, so everything below works on the distinct
+  // combinations (a few thousand), each weighted by how often it occurs, instead of on every pair.
+  const patOf = new Uint32Array(n), index = new Map(), pats = [];
+  for (let k = 0; k < n; k++) {
+    const code = levelCode(records[pairs.first(k)], records[pairs.second(k)]);
+    let p = index.get(code);
+    if (p === undefined) { p = pats.length; index.set(code, p); const lv = unpack(code); pats.push({ lv, n: 0, g: 0, guard: guardOf(lv) }); }
+    pats[p].n++;
+    patOf[k] = p;
+  }
   let u = estimateU(records, seed);
   // A listing can only match a handful of others (about one per other supplier), so the share of candidate
   // pairs that are true matches has a hard ceiling. Without it, dense real-world data lets the "match" class
   // swallow every pair of neighbouring hotels.
   const nSup = new Set(records.map((r) => r.supplier)).size;
-  const lambdaMax = Math.min(0.9, (records.length * Math.max(1, (nSup - 1) / 2) * 1.5) / Math.max(1, comps.length));
-  let m = FEATURES.map((f) => {
-    const n = f.levels.length;
-    const raw = Array.from({ length: n }, (_, l) => Math.pow(0.35, l));
-    const t = raw.reduce((a, b) => a + b, 0);
-    return raw.map((x) => x / t);
-  });
+  const lambdaMax = Math.min(0.9, (records.length * Math.max(1, (nSup - 1) / 2) * 1.5) / Math.max(1, n));
+  let m = PRIOR_M.map((row) => [...row]);
   let lambda = Math.min(0.1, lambdaMax);
   const history = [];
-  // Many pairs share the same combination of field levels, so EM runs over the distinct combinations
-  // (a few thousand) weighted by how often each occurs, instead of over every pair on every iteration.
-  const patterns = new Map();
-  for (const c of comps) {
-    const key = FEATURES.map((f) => c.lv[f.key] ?? 'x').join('');
-    const pt = patterns.get(key);
-    if (pt) pt.n++; else patterns.set(key, { lv: FEATURES.map((f) => c.lv[f.key]), n: 1, g: 0 });
-  }
-  const pats = [...patterns.values()];
+  const LN2 = Math.LN2;
   for (let it = 0; it < iterations; it++) {
-    const prior = Math.log(lambda / (1 - lambda));
-    let ll = 0, gs = 0;
-    const num = FEATURES.map((f) => new Array(f.levels.length).fill(1e-3));
-    const den = FEATURES.map((f) => new Array(f.levels.length).fill(0.5));
+    const w = weightsOf(m, u);
+    const prior = Math.log2(lambda / (1 - lambda));
+    let sure = 0, gs = 0;
+    const num = PRIOR_M.map((row) => row.map((p) => p * PRIOR_M_PAIRS));
+    const den = PRIOR_U.map((row) => row.map((p) => p * PRIOR_U_PAIRS));
     for (const pt of pats) {
       let sc = prior;
-      for (let k = 0; k < pt.lv.length; k++) { const l = pt.lv[k]; if (l != null) sc += Math.log(m[k][l] / u[k][l]); }
-      pt.g = 1 / (1 + Math.exp(-sc));
-      ll += Math.abs(pt.g - 0.5) * pt.n;
+      for (let k = 0; k < F; k++) { const l = pt.lv[k]; if (l !== NONE) sc += w[k][l]; }
+      // A pair a rule forbids is a known non-match: it teaches the model what non-matches look like, never the reverse.
+      pt.g = pt.guard ? 0 : 1 / (1 + Math.exp(-sc * LN2));
+      sure += Math.abs(pt.g - 0.5) * pt.n;
       gs += pt.g * pt.n;
-      for (let k = 0; k < pt.lv.length; k++) { const l = pt.lv[k]; if (l != null) { num[k][l] += pt.g * pt.n; den[k][l] += (1 - pt.g) * pt.n; } }
+      for (let k = 0; k < F; k++) { const l = pt.lv[k]; if (l !== NONE) { num[k][l] += pt.g * pt.n; den[k][l] += (1 - pt.g) * pt.n; } }
     }
     m = num.map((row) => { const t = row.reduce((x, y) => x + y, 0); return row.map((x) => x / t); });
     // Non-match levels come from the candidate pairs themselves (weighted by 1 - match probability):
     // blocking keeps only nearby or similarly named pairs, so random pairs would overstate how rare closeness is.
     if (updateU) u = den.map((row) => { const t = row.reduce((x, y) => x + y, 0); return row.map((x) => x / t); });
-    lambda = Math.min(lambdaMax, Math.max(1e-4, gs / comps.length));
-    history.push({ it, lambda, confidence: (ll / comps.length) * 2 });
+    lambda = Math.min(lambdaMax, Math.max(1e-4, gs / Math.max(1, n)));
+    history.push({ it, lambda, confidence: (sure / Math.max(1, n)) * 2 });
   }
-  const weights = FEATURES.map((f, k) => f.levels.map((_, l) => Math.log2(m[k][l] / u[k][l])));
+  const weights = weightsOf(m, u);
   const prior = Math.log2(lambda / (1 - lambda));
-  const scored = comps.map((c, p) => {
+  for (const pt of pats) {
     const contrib = {};
     let s = prior;
-    FEATURES.forEach((f, k) => { const l = c.lv[f.key]; const w = l != null ? weights[k][l] : 0; contrib[f.key] = w; s += w; });
-    // Guard rule: two listings whose names clearly differ are never merged on location alone. Hotels share
-    // buildings, streets and blocks; only an identical phone number can outweigh a different name.
-    const guarded = c.lv.name === 4 && c.lv.phone !== 0 && s > GUARD_SCORE;
-    if (guarded) s = GUARD_SCORE;
-    return { i: pairs[p][0], j: pairs[p][1], guarded, score: s, prob: 1 / (1 + Math.pow(2, -s)), contrib, lv: c.lv, raw: c.raw };
-  });
-  return { scored, m, u, lambda, prior, weights, history };
+    for (let k = 0; k < F; k++) { const l = pt.lv[k]; const wt = l !== NONE ? weights[k][l] : 0; contrib[FEATURES[k].key] = wt; s += wt; }
+    if (pt.guard) s = Math.min(s, GUARD_SCORE);
+    else if (pt.lv[NAME] === NAME_DIFFERENT) s = Math.min(s, REVIEW_CAP);
+    pt.score = s; pt.prob = 1 / (1 + Math.pow(2, -s)); pt.contrib = contrib; pt.levels = lvObject(pt.lv);
+  }
+  const edgeAt = (k) => {
+    const pt = pats[patOf[k]], i = pairs.first(k), j = pairs.second(k), a = records[i], b = records[j];
+    return { i, j, guarded: !!pt.guard, guard: pt.guard, score: pt.score, prob: pt.prob, contrib: pt.contrib, lv: pt.levels, raw: { dist: haversine(a.lat, a.lng, b.lat, b.lng) } };
+  };
+  // Only pairs with a real chance of being the same hotel are kept as objects. Every pair is still counted, and
+  // any pair can be looked up exactly.
+  const scored = [], hist = new Array(25).fill(0);
+  let uncertain = 0;
+  for (let k = 0; k < n; k++) {
+    const pt = pats[patOf[k]];
+    hist[Math.min(24, Math.floor(pt.prob * 25))]++;
+    if (pt.prob > 0.05 && pt.prob < 0.95) uncertain++;
+    if (pt.prob >= KEEP_PROB) scored.push(edgeAt(k));
+  }
+  const scoreOf = (a, b) => { const k = pairs.indexOf(a, b); return k < 0 ? undefined : pats[patOf[k]].score; };
+  const edge = (a, b) => { const k = pairs.indexOf(a, b); return k < 0 ? null : edgeAt(k); };
+  return { scored, total: n, hist, uncertain, patterns: pats.length, scoreOf, edge, m, u, lambda, prior, weights, history };
 }
 
 // ------------------------------------------------------------ clustering
@@ -182,7 +391,16 @@ export function trainEM(records, pairs, seed, iterations = 25, { updateU = true 
 // properties of the same brand a few hundred metres apart). Here two groups only merge when the
 // evidence across ALL their cross-pairs is net positive. Human "yes" = must-link, "no" = cannot-link.
 const CLAMP = 10, UNSEEN = -6;
-export function cluster(records, scored, threshold, overrides = {}) {
+/** `model` is the result of trainEM(), or a plain list of scored pairs. `overrides` is keyed "i-j" by listing position. */
+export function cluster(records, model, threshold, overrides = {}) {
+  const scored = Array.isArray(model) ? model : model.scored;
+  let scoreOf = Array.isArray(model) ? null : model.scoreOf;
+  if (!scoreOf) {
+    const adj = new Map();
+    const put = (a, b, s) => { let row = adj.get(a); if (!row) adj.set(a, (row = new Map())); row.set(b, s); };
+    for (const e of scored) { put(e.i, e.j, e.score); put(e.j, e.i, e.score); }
+    scoreOf = (a, b) => adj.get(a)?.get(b);
+  }
   const parent = records.map((_, i) => i);
   const members = records.map((_, i) => [i]);
   const find = (x) => (parent[x] === x ? x : (parent[x] = find(parent[x])));
@@ -193,12 +411,6 @@ export function cluster(records, scored, threshold, overrides = {}) {
     members[rb] = [];
   };
   const ovOf = (a, b) => overrides[a < b ? `${a}-${b}` : `${b}-${a}`];
-  const adj = new Map();
-  const put = (a, b, s) => { let m = adj.get(a); if (!m) adj.set(a, (m = new Map())); m.set(b, s); };
-  for (const e of scored) {
-    const s = Math.max(-CLAMP, Math.min(CLAMP, e.score));
-    put(e.i, e.j, s); put(e.j, e.i, s);
-  }
   for (const [key, v] of Object.entries(overrides)) {
     if (v !== 'yes') continue;
     const [a, b] = key.split('-').map(Number);
@@ -210,11 +422,11 @@ export function cluster(records, scored, threshold, overrides = {}) {
     if (ra === rb) continue;
     let sum = 0, n = 0, blocked = false;
     outer: for (const a of members[ra]) {
-      const row = adj.get(a);
       for (const b of members[rb]) {
         const ov = ovOf(a, b);
         if (ov === 'no') { blocked = true; break outer; }
-        sum += ov === 'yes' ? CLAMP : row?.get(b) ?? UNSEEN;
+        if (ov === 'yes') sum += CLAMP;
+        else { const s = scoreOf(a, b); sum += s === undefined ? UNSEEN : Math.max(-CLAMP, Math.min(CLAMP, s)); }
         n++;
       }
     }
@@ -223,6 +435,7 @@ export function cluster(records, scored, threshold, overrides = {}) {
   return members.filter((m) => m.length);
 }
 
+// ------------------------------------------------------------ evaluation
 /**
  * Pairwise precision / recall against known identities. Records without a known identity (`_truth` empty) are
  * left out, so on live data the score covers only the listings that carry an independent cross-reference.
@@ -244,6 +457,36 @@ export function evaluate(records, groups) {
   return { precision, recall, f1: precision + recall ? (2 * precision * recall) / (precision + recall) : 0, truePairs, predPairs, tp, trueEntities: Object.keys(truthCnt).length, labelled, measurable: truePairs > 0 };
 }
 
+/**
+ * Every place the grouping disagrees with the known identities, for people to inspect.
+ * `sameNameSameSpot` counts merged pairs that carry two different identities yet have the same name words within
+ * 150 m. On live data the identities are Wikidata ids, and Wikidata lists some hotels twice; those pairs are scored
+ * as errors above but are most likely one hotel. The count is reported next to the score, never folded into it.
+ */
+export function disagreements(records, groups, limit = 400) {
+  const wrong = [], missed = [];
+  let sameNameSameSpot = 0, wrongTotal = 0, missedTotal = 0;
+  const sameWords = (a, b) => a._core.length === b._core.length && [...a._core].sort().join(' ') === [...b._core].sort().join(' ');
+  const groupOf = new Int32Array(records.length);
+  groups.forEach((g, k) => g.forEach((i) => (groupOf[i] = k)));
+  for (const g of groups) for (let x = 0; x < g.length; x++) for (let y = x + 1; y < g.length; y++) {
+    const a = records[g[x]], b = records[g[y]];
+    if (a._truth == null || b._truth == null || a._truth === b._truth) continue;
+    wrongTotal++;
+    const dist = haversine(a.lat, a.lng, b.lat, b.lng), twin = dist <= 150 && sameWords(a, b);
+    if (twin) sameNameSameSpot++;
+    if (wrong.length < limit) wrong.push({ i: g[x], j: g[y], dist, twin });
+  }
+  const byTruth = new Map();
+  records.forEach((r, i) => { if (r._truth != null) { const l = byTruth.get(r._truth); if (l) l.push(i); else byTruth.set(r._truth, [i]); } });
+  for (const ids of byTruth.values()) for (let x = 0; x < ids.length; x++) for (let y = x + 1; y < ids.length; y++) {
+    if (groupOf[ids[x]] === groupOf[ids[y]]) continue;
+    missedTotal++;
+    if (missed.length < limit) missed.push({ i: ids[x], j: ids[y], dist: haversine(records[ids[x]].lat, records[ids[x]].lng, records[ids[y]].lat, records[ids[y]].lng) });
+  }
+  return { wrong, missed, wrongTotal, missedTotal, sameNameSameSpot };
+}
+
 export function prCurve(records, scored, totalTrue) {
   const pts = [];
   const known = scored.filter((e) => records[e.i]._truth != null && records[e.j]._truth != null);
@@ -258,12 +501,13 @@ export function prCurve(records, scored, totalTrue) {
 // ------------------------------------------------------------ golden record
 export function goldenRecord(records, ids, reliability) {
   const recs = ids.map((i) => records[i]);
-  // Name: medoid (most similar to all others) — robust to typos & abbreviations; prefer richer suppliers on ties.
-  let best = recs[0], bestS = -1;
+  // Name: medoid (most similar to all others) — robust to typos & abbreviations; prefer richer suppliers on ties,
+  // and a name without a booking site's listing number or brand tag over one with it.
+  let best = recs[0], bestS = -Infinity;
   for (const a of recs) {
     let s = 0;
-    for (const b of recs) if (a !== b) s += softSim(a._core, b._core, a._tri, b._tri);
-    s += (reliability[a.supplier] || 0) * 0.3 + (a.name === a.name.toUpperCase() ? -0.4 : 0) + (/\b(htl|rst|ste)\b/i.test(a.name) ? -0.3 : 0);
+    for (const b of recs) if (a !== b) s += softSim(a._core, b._core);
+    s += (reliability[a.supplier] || 0) * 0.3 + (a.name === a.name.toUpperCase() ? -0.4 : 0) + (/\b(htl|rst|ste)\b/i.test(a.name) ? -0.3 : 0) + (a._decorated ? -0.35 : 0);
     if (s > bestS) { bestS = s; best = a; }
   }
   const med = (arr) => { const s = [...arr].sort((x, y) => x - y); return s[Math.floor(s.length / 2)]; };
@@ -271,13 +515,26 @@ export function goldenRecord(records, ids, reliability) {
   const stars = mode(recs.map((r) => r.stars).filter(Boolean));
   const amen = {};
   recs.forEach((r) => r.amenities.forEach((a) => (amen[a] = (amen[a] || 0) + 1)));
-  const images = [...new Set(recs.flatMap((r) => r.images))];
+  // The same photo reaches us from several suppliers under different URLs; keep one per file, and drop links that
+  // are not pictures. Each kept image remembers which suppliers sent it: a photo three sources chose comes first.
+  const byImage = new Map();
+  let imageRefs = 0;
+  for (const r of recs) for (const u of r.images) {
+    imageRefs++;
+    const key = imageKey(u);
+    if (!key) continue;
+    const e = byImage.get(key) || { url: imageUrl(key, u), sources: new Set() };
+    e.sources.add(r.supplier);
+    byImage.set(key, e);
+  }
+  const imageList = [...byImage.values()].sort((a, b) => b.sources.size - a.sources.size);
+  const images = imageList.map((e) => e.url);
   const longest = (pick) => recs.filter((r) => pick(r)).sort((a, b) => String(pick(b)).length - String(pick(a)).length)[0];
   const descFrom = longest((r) => r.description), addrFrom = longest((r) => r.address);
   const phoneFrom = recs.find((r) => r.phone), urlFrom = recs.find((r) => r.url), noteFrom = recs.find((r) => r.priceNote);
   const description = descFrom?.description || '';
   const ratings = recs.map((r) => r.rating).filter(Boolean);
-  const cleanName = best.name.replace(new RegExp(`[\\s,-]+${best.city}$`, 'i'), '');
+  const cleanName = best.name.replace(new RegExp(`[\\s,-]+${best.city.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i'), '');
   const title = cleanName === cleanName.toUpperCase() ? cleanName.toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase()) : cleanName;
   const content = (r) => Math.min(1, r.images.length / 25) * 0.4 + Math.min(1, r.description.length / 300) * 0.3 + Math.min(1, r.amenities.length / 12) * 0.3;
   const bestSingle = Math.max(...recs.map(content));
@@ -298,6 +555,7 @@ export function goldenRecord(records, ids, reliability) {
     rating: ratings.length ? ratings.reduce((a, b) => a + b, 0) / ratings.length : null,
     amenities: Object.entries(amen).sort((a, b) => b[1] - a[1]).map(([a, n]) => ({ a, votes: n })),
     images, description,
+    imageStats: { refs: imageRefs, unique: images.length, shared: imageList.filter((e) => e.sources.size > 1).length },
     content: goldContent, contentUplift: bestSingle ? goldContent / bestSingle - 1 : 0,
   };
 }

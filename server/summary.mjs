@@ -10,7 +10,7 @@ export function summarise(catalogue, { threshold = 0.8, seed = 1 } = {}) {
   const records = lap('normalise', () => prepare(catalogue.records.map((r) => ({ ...r }))));
   const pairs = lap('block', () => block(records));
   const em = lap('train', () => trainEM(records, pairs, seed));
-  const groups = lap('cluster', () => cluster(records, em.scored, threshold, {}));
+  const groups = lap('cluster', () => cluster(records, em, threshold, {}));
   const metrics = evaluate(records, groups);
   const tours = lap('attractions', () => matchTours(catalogue.tourRecords.map((t) => ({ ...t, _truthAttraction: t._truth ?? null, _truthProduct: null }))));
   const tourEval = tourMetrics(tours.attractions).attr;

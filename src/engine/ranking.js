@@ -80,11 +80,13 @@ export function learnToRank(entities, cities, reliability, hidden, seed, session
   const train = data.slice(0, split), test = data.slice(split);
   const w = new Array(RANK_FEATURES.length).fill(0.1);
   const curve = [];
+  // `wv` is a weight vector, or a function giving each shown item a score (for the baselines).
   const ndcgOf = (wv) => {
     let tot = 0;
     for (const sess of test) {
       const truth = sess.shown.map((x) => scoreWith(x.features, hidden));
-      const order = sess.shown.map((x, i) => ({ i, s: vec(x.features).reduce((a, v, k) => a + v * wv[k], 0) })).sort((a, b) => b.s - a.s);
+      const scoreOf = typeof wv === 'function' ? wv : (x) => vec(x.features).reduce((a, v, k) => a + v * wv[k], 0);
+      const order = sess.shown.map((x, i) => ({ i, s: scoreOf(x, i) })).sort((a, b) => b.s - a.s);
       const rel = (i) => { const r = [...truth].sort((a, b) => a - b); return r.indexOf(truth[i]) / (r.length - 1); };
       const dcg = order.slice(0, 10).reduce((a, o, k) => a + (Math.pow(2, rel(o.i)) - 1) / Math.log2(k + 2), 0);
       const ideal = [...truth.keys()].sort((a, b) => truth[b] - truth[a]).slice(0, 10).reduce((a, i, k) => a + (Math.pow(2, rel(i)) - 1) / Math.log2(k + 2), 0);
@@ -113,6 +115,8 @@ export function learnToRank(entities, cities, reliability, hidden, seed, session
     learnedNorm: norm(w), hiddenNorm: norm(RANK_FEATURES.map((k) => hidden[k.key])),
     ndcgLearned: ndcgOf(w),
     ndcgFor: (weights) => ndcgOf(RANK_FEATURES.map((k) => weights[k.key] || 0)),
+    // What a platform does without Lumina: list the cheapest offer first, or keep the order the supplier sent.
+    baselines: { cheapest: ndcgOf((x) => -x.cheapest.price), supplierOrder: ndcgOf((_, i) => -i) },
     sessions, trainN: train.length, testN: test.length,
   };
 }

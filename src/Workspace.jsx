@@ -150,8 +150,10 @@ export default function Workspace() {
       const d = saved ? { ...saved, config: { ...DEFAULTS.config, ...saved.config } } : { ...DEFAULTS, config: { ...DEFAULTS.config, source: cat ? 'live' : 'generated' } };
       if (d.config.source === 'real') d.config = { ...d.config, source: cat ? 'live' : 'generated' };
       if (d.config.source === 'live' && !cat) d.config = { ...d.config, source: 'generated' };
-      // Review decisions point at listings by position, so they only hold for the snapshot they were made on.
-      if (d.config.source === 'live' && d.config.catalogueVersion !== cat.version) { d.overrides = {}; d.config = { ...d.config, catalogueVersion: cat.version }; }
+      // Review decisions are keyed by listing IDs ("idA|idB"), so they carry over to a newer catalogue. Decisions saved
+      // by older versions were keyed by position ("12-40") and cannot be mapped safely, so those are dropped.
+      d.overrides = Object.fromEntries(Object.entries(d.overrides || {}).filter(([k]) => k.includes('|')));
+      if (d.config.source === 'live' && d.config.catalogueVersion !== cat.version) d.config = { ...d.config, catalogueVersion: cat.version };
       if (d.config.source !== 'live') delete d.config.catalogueVersion;
       lastSaved.current = saved ? JSON.stringify(d) : '';
       setCatalogue(cat);
@@ -180,7 +182,7 @@ export default function Workspace() {
     loadCatalogue().then((cat) => {
       if (!alive) return;
       setCatalogue(cat);
-      setOverrides({});
+      if (!cat) setOverrides({}); // a fresh live catalogue keeps the decisions: they point at listing IDs
       const next = cat ? { ...DEFAULTS.config, source: 'live', catalogueVersion: cat.version } : { ...DEFAULTS.config };
       setDraft(next); setConfig(next);
     });
@@ -215,7 +217,8 @@ export default function Workspace() {
   const apply = useCallback((raw) => {
     const { catalogueVersion: _v, ...rest } = raw;
     const next = raw.source === 'live' && catalogue ? { ...rest, catalogueVersion: catalogue.version } : { ...rest, source: raw.source === 'live' ? 'generated' : raw.source };
-    if (JSON.stringify(next) !== JSON.stringify(config)) setOverrides({});
+    // Live listing IDs are stable across runs; generated listings are rebuilt per seed, so their IDs can repeat for other hotels.
+    if (JSON.stringify(next) !== JSON.stringify(config) && !(next.source === 'live' && config?.source === 'live')) setOverrides({});
     setDraft(next); setConfig({ ...next });
   }, [config, catalogue]);
   // A run is shown only while it belongs to the current settings; during a switch the progress bar stands in.

@@ -1,0 +1,668 @@
+=====================================================================
+ LUMINA  -  PLAN TO A 100/100 SCORE
+ TBO VoyageHack  -  "Multi Supplier Optimization"
+ Written 2026-11-18
+=====================================================================
+
+HOW TO READ THIS FILE
+---------------------
+Part 1  Where we stand today, with measured numbers.
+Part 2  The scorecard: what a judge (and a real TBO buyer) checks,
+        our score on each line now, and the target.
+Part 3  The work, item by item, in priority order. Each item has:
+        WHY, STEPS, DONE WHEN (a test anyone can run), EFFORT.
+Part 4  Day-by-day schedule.
+Part 5  Demo script and pitch.
+Part 6  Risks and what to do if one hits.
+
+Rule for the whole plan: every claim we make on stage must come with a
+number we measured and a command that reproduces it. No number from
+generated data is shown as if it came from real data.
+
+
+=====================================================================
+ PART 1 - WHERE WE STAND (measured 2026-11-18)
+=====================================================================
+
+1.1 Hotel de-duplication (real data: OSM + Wikidata + other open feeds)
+    Listings 6,406 | candidate pairs 656,487 | training 481 ms
+    Checked against Wikidata IDs (an independent cross-reference):
+        threshold 0.80   precision 0.823   recall 0.937   F1 0.876
+        (was F1 0.833 before this round of work)
+    Precision after removing "twins" (same name, same spot, two
+    Wikidata IDs - mostly Wikidata's own duplicates): 0.941
+    Groups spread over more than 3 km: 45 -> 4
+    Pairs sent to human review: 25,182 -> 413
+    Per city F1: Dubai 0.939, Paris 0.936, London 0.945,
+                 Singapore 0.742, Bangkok 0.559   <- weak spots
+    Generated test catalogues: F1 0.980 - 1.000 across seeds/noise.
+
+1.2 Room mapping
+    Hand-written room names (not from our generator):
+        DEV 70/70, HOLDOUT 40/40 fully right.
+    Caveat: two holdout misses were looked at and fixed, so the holdout
+    is no longer untouched. A fresh holdout is needed (item B3).
+
+1.3 Sightseeing / activities
+    Text parser (inclusions, meal, ticket type, guide, hours,
+    cancellation): DEV 24/24, HOLDOUT 16/16 (same caveat as rooms).
+    Attraction matching on real data (3,905 listings -> 3,444 places,
+    327 confirmed by 2+ sources, 242 ms):
+        precision 0.985   recall 0.784   F1 0.873
+        wrong pairs 5, missed pairs 92
+
+1.4 Engineering
+    46/46 automated tests pass. Production build passes (one chunk-size
+    warning). Stable entity IDs (hash of anchor listing) and review
+    decisions keyed by listing IDs exist in the engine.
+
+1.5 What is NOT done (the honest gaps)
+    a) No real priced supplier feed. Price, availability, cancellation
+       and payment comparison runs on generated offers only.
+    b) The UI still uses the old row-number keys ("3-17") for review
+       decisions and wipes them when the catalogue changes. The engine
+       now supports listing-ID keys ("idA|idB") but the pages and the
+       server validator do not use them yet.
+    c) Overview, Review and Landing pages read em.scored, whose meaning
+       changed (it now holds only pairs with probability >= 0.02).
+       They should read em.hist / em.uncertain / em.total.
+    d) Rooms, Tours and Ask pages do not show the new fields
+       (Unspecified bed, room features, tour options, missing prices,
+       breakfast).
+    e) The open catalogue route has no caching or rate limit.
+    f) No image de-duplication or image quality ranking.
+    g) Ranking uses hand-set weights, not booking or click data.
+    h) Everything runs in the browser; no server-side batch job, no
+       incremental updates, no scale test past ~6k hotels.
+    i) Singapore and Bangkok hotel matching is weak.
+    j) Tour recall 0.784 - 92 true pairs are still missed.
+
+    My realistic rating today: about 5.5/10 as a product a supplier
+    platform could adopt, about 8.5/10 as a hackathon entry.
+    The plan below is what it takes to make both numbers 10.
+
+
+1.6 Progress log
+    2026-11-18  G1 done: review decisions are stored as "idA|idB",
+                kept across catalogue refreshes, old "12-40" keys
+                dropped on load, server validator updated.
+                (This also fixed a real bug: after the engine change,
+                review clicks in the UI were silently ignored.)
+                G2 done: Overview / Review / Landing / Hotels read
+                em.hist, em.uncertain, em.total, em.edge().
+                G3 partly done: keyboard Y / N / S / U, skip, undo.
+                K1 partly done: 52 tests (was 46) - room and tour
+                corpora, negation, stable entity IDs, ID-keyed
+                decisions surviving a reordered catalogue, validator.
+                Gaps b) and c) above are closed.
+                K2 done: `npm run eval` reproduces every number.
+                A3 done differently (better): all 147 pairs where we
+                and Wikidata disagree were checked by hand and stored
+                in tests/fixtures/hotel-adjudication.mjs (126 same,
+                12 different, 9 unsure; unsure counts against us).
+                Hand-checked hotel score: P 0.979 R 0.952 F1 0.966.
+                Per city hand-checked F1: Dubai 0.978, Paris 0.978,
+                London 0.964, Singapore 0.963, Bangkok 0.874.
+                => A1 is now mostly a truth-data problem, not a
+                matcher problem. What is left for A1: Bangkok recall
+                (renamed hotels, Baiyoke tower/hotel) and the 14 real
+                misses that fall outside the review band.
+                TODO for Mukul: spot-check the 147 verdicts before
+                the demo. They were written by Claude, and judges may
+                ask who labelled them.
+                README now has a "Measured accuracy" table.
+                B1 done: Rooms page shows features, "bed not stated",
+                "bed inferred" badge, words the parser did not know.
+                C2 done: Tours page shows breakfast, options, duration
+                band, per-offer cancellation, "price not given".
+                Ask page + engine understand breakfast for tours.
+                End-to-end browser test: all steps pass (run against
+                a scratch copy of the database; the real one is
+                untouched). Mobile overflow from the new review
+                buttons fixed.
+
+    Gaps still open (in priority order): E1 real priced feed
+    (needs keys - ask organisers for TBO staging), D2 image dedup,
+    E2/E3 reliability + normalised cancellation, F1/F2 ranking proof,
+    C1 attraction recall 0.784, B3/C3 fresh holdouts, J1 caching,
+    I2 scale test, L1-L3 demo and pitch.
+    Rescored line by line on 2026-11-18: 77/120 = 64/100 (was 59).
+    (An earlier note here said ~70; that was too generous.)
+
+    2026-11-18 (second session, "do it till we reach that score"):
+      J1/J2 done: ETag + 304 on catalogue/summary, per-IP request
+        budget (429 + Retry-After), 2,000-record fuzz test.
+        Vite 5->8, plugin-react 4->6, React Router 6->7: production
+        deps now 0 vulnerabilities (dev-only picomatch has no fix).
+      G3 measured: relearning EM from decisions = no gain over
+        overrides, so not shipped. Review curve in eval instead:
+        F1 0.876 -> 0.917 after 100 decisions.
+      C1 partly: attractions F1 0.873 -> 0.903 (P 0.968, R 0.847).
+        Target recall 0.90 not reached.
+      D2 partly: Commons-aware image identity + broken page links
+        fixed. Only 5 duplicates on live hotels (open data has few
+        photos). Perceptual hashing NOT done.
+      F1/F2 done: "why this position" per hotel; NDCG vs supplier
+        order and cheapest-first (simulated sessions).
+      B2/E3 partly: like-for-like cheapest per refund terms, cost if
+        cancelled 3 days before, payment type (simulated prices).
+      H2 done: hotel + room mapping export, CSV/JSON, stable IDs,
+        model vs reviewer, confidence.
+      I2 done: 200,649 listings in 9.8 s (1 GB).
+      B3/C3 done: fresh sets scored once: rooms 34/34, tours 14/16.
+      K: CI workflow (.github/workflows/ci.yml); 57 unit tests;
+        e2e browser test passes.
+      L: DEMO.md (pitch, impact numbers, demo path, limits).
+
+    SCORE NOW (line by line):
+      1 Hotels 9 | 2 Rooms 9 | 3 Tours 8 | 4 Content 7 | 5 Compare 5
+      6 Ranking 8 | 7 Review 9 | 8 Integration 4 | 9 Scale 9
+      10 Security 9 | 11 Proof 10 | 12 Demo 8
+      = 95/120 = 79/100.
+
+    WHAT IS LEFT FOR 96+ (needs Mukul, cannot be done by code):
+      - Supplier test keys (TBO staging / Hotelbeds / Amadeus):
+        lines 5 and 8, about +9 points. Biggest single item.
+      - A second person labels 200 random hotel pairs blind:
+        line 1 to 10.
+      - Rehearse DEMO.md twice and record a backup video: line 12.
+    Code work still open: attraction recall to 0.90 (C1), perceptual
+    image hashing (D2), incremental updates (I3).
+    Without keys the ceiling is about 92.
+
+
+=====================================================================
+ PATH TO 96+  (added 2026-11-18)
+=====================================================================
+96/100 = 115/120: at most ~5 points lost across all 12 lines, so
+nearly every line must be a 10.
+
+HARD CEILING WITHOUT SUPPLIER KEYS: about 92/100.
+Lines 5 (price comparison) and 8 (supplier integration) cannot pass
+6 and 5 on simulated prices however good the code is. 96+ needs at
+least one real priced source. Get keys FIRST (all free for testing;
+Mukul has to sign up, Claude cannot):
+  - TBO staging      ask the VoyageHack organisers
+  - Hotelbeds APItude evaluation key (hotels + activities)
+  - Amadeus Self-Service test key (hotels)
+
+What a 10 needs on each line:
+ 1 Hotels      Second person labels a random 200-pair sample blind;
+               report agreement (Cohen's kappa) and score on it
+               (>= 0.96). Bangkok >= 0.92 using renames from Wikidata
+               (P1365/P1366 replaces / replaced by, P1448 official
+               name) and OSM old_name / alt_name.
+ 2 Rooms       Fresh 100-name holdout taken from REAL supplier rate
+               responses, scored once, >= 95%. Like-for-like cheapest
+               (same board + same refund terms) shown per room (B2).
+ 3 Tours       Recall >= 0.90 (C1) with precision >= 0.97; fresh
+               holdout; real priced activities from Hotelbeds.
+ 4 Content     Image dedup >= 95% precision on 50 checked hotels
+               (D2); every golden-record field shows its source (D1).
+ 5 Comparison  Real prices from >= 2 suppliers in >= 1 city; total
+               cost if cancelled; payment type; reliability from real
+               quote rechecks (E1-E3).
+ 6 Ranking     Explain panel per item (F1); NDCG@10 vs cheapest-first
+               and supplier order on a labelled click model (F2).
+ 7 Review      EM refit after decisions; measured: 50 decisions in
+               < 5 min and F1 gain per decision shown as a curve (G3).
+ 8 Integration TBO adapter run with staging keys; recorded responses
+               replayed in tests; mapping export CSV/JSON (H1, H2).
+ 9 Scale       200k listings < 2 min (I2); server worker (I1);
+               incremental update keeps entity IDs (I3).
+10 Security    Rate limit + ETag (J1); fuzz test (J2); npm audit clean.
+11 Proof       CI runs npm test + npm run eval on every push; every
+               README number links to the command that makes it.
+12 Demo        Rehearsed 5-min demo (Part 5), video fallback, impact
+               slide in TBO terms (L1), two dry runs.
+
+Order: keys request (day 0) -> lines 7, 4, 3, 1 (no keys needed)
+-> lines 5, 8, 2 as soon as keys arrive -> 6, 9, 10, 11 -> 12 last.
+About 7-8 working days for one person with Claude.
+
+
+=====================================================================
+ PART 2 - SCORECARD
+=====================================================================
+
+ #  What is judged                              Now   Target  Items
+--- ------------------------------------------- ----  ------  -----------
+ 1  Hotel de-dup accuracy on real data            8     10    A1 A2 A3
+ 2  Room mapping across suppliers                 8     10    B1 B2 B3
+ 3  Sightseeing de-dup + inclusions/duration      8     10    C1 C2 C3
+ 4  Content & image enrichment (golden record)    5     10    D1 D2
+ 5  Comparison: price, availability, cancel,     4     10    E1 E2 E3
+    payment, supplier reliability
+ 6  Listing ranking (discoverability,             5     10    F1 F2
+    price competitiveness, conversion)
+ 7  Human review loop that survives refreshes     5     10    G1 G2 G3
+ 8  Real supplier integration (TBO API)           2     10    H1 H2
+ 9  Scale, speed, deployability                   6     10    I1 I2 I3
+10  Security & robustness                         5     10    J1 J2
+11  Proof: tests, honest evaluation, reproducible 8     10    K1 K2
+12  Demo, story, business impact                  7     10    L1 L2 L3
+                                                  ---   ---
+                                         Total    71    120 -> scaled
+Scaled to 100: today about 59/100. Target 100/100.
+
+
+=====================================================================
+ PART 3 - THE WORK
+=====================================================================
+
+Priority key:  P0 = must do before demo   P1 = big score gain
+               P2 = polish / stretch
+
+---------------------------------------------------------------------
+ G. REVIEW LOOP THAT SURVIVES REFRESHES   (P0 - finish what we started)
+---------------------------------------------------------------------
+G1  Switch the UI to listing-ID keys
+    WHY   A reviewer's "same hotel" / "different hotel" must still apply
+          after the catalogue is reloaded. Today it is wiped.
+    STEPS
+      1. src/pages/Review.jsx: build keys with pairKey(a.id, b.id)
+         from src/engine/pipeline.js instead of `${e.i}-${e.j}`.
+      2. src/Workspace.jsx (around line 154): stop clearing overrides
+         on catalogue version change. Instead, pass them through
+         overridesForRun(run, overrides); keys whose listings no longer
+         exist are kept but shown as "stale" in a small counter.
+      3. One-time migration: if saved overrides look like "12-40",
+         map them through the previous run's records to IDs, then
+         save in the new format.
+      4. server/app.mjs validateWorkspace: accept keys matching
+         /^[^|]{1,200}\|[^|]{1,200}$/ (and still accept the old form
+         during migration).
+    DONE WHEN  Mark 5 pairs, reload the catalogue (and restart the
+          server), all 5 decisions are still applied and the entity IDs
+          of the affected hotels are unchanged. Covered by a test.
+    EFFORT 3 h
+
+G2  Fix pages that read em.scored
+    STEPS  Overview.jsx histogram -> em.hist. Review.jsx "uncertain
+          total" -> em.uncertain.length / em.total. Landing.jsx counts
+          -> em.total and em.hist.
+    DONE WHEN  Numbers on the three pages match the numbers printed by
+          tools/bench.mjs for the same catalogue.
+    EFFORT 1 h
+
+G3  Review queue that learns
+    STEPS  1. Order the queue by expected value: pairs closest to 50%
+          probability AND touching the most-booked hotels first.
+          2. After every 20 decisions, refit EM with the decided pairs
+          fixed (must-link / cannot-link) and show "queue shrank from
+          413 to N".
+          3. Keyboard shortcuts: Y same, N different, S skip, U undo.
+    DONE WHEN  A reviewer clears 50 pairs in under 5 minutes in the demo
+          and the queue count visibly drops.
+    EFFORT 4 h
+
+---------------------------------------------------------------------
+ A. HOTEL DE-DUPLICATION   (P1)
+---------------------------------------------------------------------
+A1  Fix Singapore (F1 0.742) and Bangkok (F1 0.559)
+    WHY   These two cities pull the average down and are exactly the
+          markets TBO sells most into from India.
+    STEPS
+      1. Singapore: drop listings outside the city boundary polygon
+         (Johor Bahru hotels fall inside the radius today). Use the
+         country tag or a simple bounding polygon, not a circle.
+      2. Chain hotels with numbered branches ("Hotel 81 Bugis",
+         "Hotel 81 Dickson"): treat the branch word as the distinctive
+         part; same chain + different branch word = name level 6
+         ("Different"), never "One adds a distinctive word".
+      3. Bangkok: add Thai -> Latin transliteration for the common
+         words (rongraem = hotel, etc.) and read the name:en tag first
+         when present.
+      4. Wikidata duplicates ("twins"): report them as a data-quality
+         finding, do not count them as our errors in the headline, but
+         always show both numbers.
+    DONE WHEN  Singapore F1 >= 0.88, Bangkok F1 >= 0.85, and the
+          five-city average >= 0.92, with no city dropping more than
+          0.01 from today.
+    EFFORT 1 day
+
+A2  Bad-coordinate hotels
+    WHY   The 4 remaining groups over 3 km are mostly the same hotel
+          with the same phone/URL but a wrong pin on one supplier.
+    STEPS  When phone AND own website agree, allow distance > 3 km but
+          flag the group "location conflict" and pick the coordinate
+          agreed by most suppliers for the golden record.
+    DONE WHEN  Each of the 4 groups is either fixed or flagged; a new
+          "Location conflicts" list appears in the Anomalies panel.
+    EFFORT 3 h
+
+A3  Second, independent truth set
+    WHY   Wikidata IDs only cover famous hotels. Judges may ask "what
+          about the small ones?"
+    STEPS  Hand-label 200 random candidate pairs from the review band
+          and from outside it (100 from Dubai, 100 from Bangkok), stored
+          in tests/fixtures/hotel-pairs.mjs with the same DEV/HOLDOUT
+          split as rooms. Never tune on HOLDOUT.
+    DONE WHEN  Precision and recall on these 200 are reported next to
+          the Wikidata numbers in README and in the app.
+    EFFORT 4 h
+
+---------------------------------------------------------------------
+ B. ROOM MAPPING   (P1)
+---------------------------------------------------------------------
+B1  Show the new room fields in Rooms.jsx
+    STEPS  Show "Bed: not stated" instead of guessing; show features
+          (balcony, roll-in shower, connecting) as chips; show
+          "bed inferred" badge when an Unspecified offer was merged
+          into the only matching room; show parser confidence.
+    DONE WHEN  Every field returned by parseRoom is visible somewhere
+          on the page.
+    EFFORT 2 h
+
+B2  Rate-level comparison inside a room
+    STEPS  Inside each mapped room, list each supplier's offer with
+          board, refundability, payment type and price per night, and
+          mark the cheapest like-for-like offer (same board + same
+          refund terms). Never compare a room-only rate against a
+          breakfast rate without saying so.
+    DONE WHEN  For the demo hotel, "cheapest like-for-like" differs
+          from "cheapest overall" at least once and the UI explains why.
+    EFFORT 3 h
+
+B3  Fresh holdout + tests
+    STEPS  Write 40 new room names from real supplier sites (Booking,
+          Expedia, Agoda style wording) that the parser has never seen.
+          Score once, record the number, do not tune on them.
+          Add tests/rooms-corpus.test.mjs that requires DEV = 100% and
+          HOLDOUT >= the recorded number.
+    DONE WHEN  The README states the fresh holdout number, whatever it
+          is.
+    EFFORT 2 h
+
+---------------------------------------------------------------------
+ C. SIGHTSEEING / ACTIVITIES   (P1)
+---------------------------------------------------------------------
+C1  Raise recall from 0.784 to >= 0.88 without losing precision
+    STEPS
+      1. Dump the 92 missed pairs (node toureval.mjs missed.txt) and
+         sort them into causes: different language name, product vs
+         place title, coordinates far apart (big parks, museums with
+         several entrances), generic names.
+      2. Add an alias table from Wikidata/OSM "alt_name", "name:en",
+         "official_name" tags at load time.
+      3. For large places (parks, zoos, palaces) use the area's size
+         from OSM to widen the distance allowed.
+    DONE WHEN  Recall >= 0.88, precision >= 0.97, wrong pairs <= 15.
+    EFFORT 1 day
+
+C2  Show tour options and inclusions properly in Tours.jsx
+    STEPS  Show options (morning / evening, number of people), duration
+          band, inclusions as icons with "not included" drawn crossed
+          out, cancellation per offer, "price not given" instead of 0.
+    DONE WHEN  No tour shows a price of 0 or NaN; every parsed field is
+          visible.
+    EFFORT 2 h
+
+C3  Fresh tour holdout + tests
+    Same as B3 for tours: 30 new descriptions, scored once, recorded.
+    Add tests/tours-corpus.test.mjs.
+    EFFORT 2 h
+
+---------------------------------------------------------------------
+ D. CONTENT AND IMAGE ENRICHMENT   (P1)
+---------------------------------------------------------------------
+D1  Golden record with field-level sources
+    STEPS  For every merged hotel, show which supplier each field came
+          from (name, address, stars, phone, website, description,
+          amenities) and why (most suppliers agree / most complete /
+          most recent). Let the reviewer override a field.
+    DONE WHEN  Clicking any field in the hotel page shows its source
+          and the alternatives.
+    EFFORT 4 h
+
+D2  Image de-duplication and ranking
+    WHY   The brief asks for content and image enrichment explicitly.
+          We have none today.
+    STEPS
+      1. Collect image URLs per listing (Wikimedia Commons via the
+         Wikidata P18 image, OSM image tag, generated feed images).
+      2. Compute a 64-bit perceptual hash (dHash) of a 9x8 grayscale
+         thumbnail server-side (sharp or a tiny pure-JS decoder).
+      3. Merge images whose hashes differ by <= 6 bits.
+      4. Rank: resolution, aspect ratio close to 3:2, not a logo /
+         map (very few colours), number of suppliers that use it.
+      5. Show "12 images from 3 suppliers -> 7 unique" on the hotel.
+    DONE WHEN  On a hand-checked set of 50 hotels, duplicate images are
+          merged with >= 95% precision; numbers in README.
+    EFFORT 1 day
+
+---------------------------------------------------------------------
+ E. COMPARISON: PRICE, AVAILABILITY, CANCELLATION, PAYMENT, RELIABILITY
+    (P0 for the story, P1 for the code)
+---------------------------------------------------------------------
+E1  One real priced source
+    WHY   This is the single biggest gap. Without at least one real
+          price, "price competitiveness" is a simulation.
+    STEPS (try in this order, stop at the first that works)
+      1. TBO staging API (ask the hackathon organisers for test keys
+         - they run the event, they have them). Hotel search +
+         room details + cancellation policy.
+      2. Amadeus Self-Service test environment (free key; Hotel
+         Search returns offers with price and cancellation).
+      3. Musement / Viator / GetYourGuide partner test keys for tours.
+      4. If none arrive in time: keep generated offers, but label every
+         price in the UI "simulated" and say so in the pitch.
+    DONE WHEN  At least one hotel city shows real offers from a real
+          API next to generated ones, and the source of each price is
+          visible.
+    EFFORT 1 day once a key exists
+
+E2  Supplier reliability score
+    STEPS  Per supplier, track: share of listings matched to a
+          confirmed entity, share with bad coordinates, missing fields,
+          price-check failures (offer price changed at re-check),
+          booking failures (simulated until real data). Show a 0-100
+          score with the parts that make it up.
+    DONE WHEN  The comparison table has a reliability column and
+          hovering it explains the number.
+    EFFORT 4 h
+
+E3  Cancellation and payment normalised
+    STEPS  Normalise every policy to: free until (date/time, hotel
+          local time), penalty after (amount or nights), non-refundable
+          flag; payment = pay now / pay at hotel / deposit. Compare
+          offers on "total cost if cancelled 3 days before" as well as
+          headline price.
+    DONE WHEN  Two offers with the same price but different policies
+          are ranked differently and the UI says why.
+    EFFORT 3 h
+
+---------------------------------------------------------------------
+ F. RANKING   (P1)
+---------------------------------------------------------------------
+F1  Explainable ranking
+    STEPS  Score = price competitiveness (vs like-for-like median) +
+          content completeness + supplier reliability + flexibility
+          (cancellation) + popularity (number of suppliers / Wikidata
+          sitelinks as a proxy). Show the contribution of each part.
+    DONE WHEN  Every ranked item has a "why this position" panel.
+    EFFORT 3 h
+
+F2  Prove the ranking helps (offline)
+    STEPS  Without real bookings, simulate a click model (position bias
+          + price sensitivity) and report NDCG@10 of our ranking vs
+          "cheapest first" vs "supplier order". Clearly label as
+          simulated. If TBO gives any booking logs, replace.
+    DONE WHEN  A small table in README and in the app: our ranking vs
+          the two baselines.
+    EFFORT 4 h
+
+---------------------------------------------------------------------
+ H. REAL SUPPLIER INTEGRATION   (P1, depends on E1)
+---------------------------------------------------------------------
+H1  Adapter contract
+    STEPS  One interface for every supplier: search(city, dates, pax)
+          -> offers[], content(id) -> listing. Retries with back-off,
+          timeouts, rate limit, response cache (sqlite) with TTL.
+          Record every raw response for replay in tests.
+    DONE WHEN  Replay tests run offline against recorded responses.
+    EFFORT 4 h
+
+H2  TBO mapping export
+    STEPS  Export the result as a mapping file a supplier platform can
+          load: entity_id, supplier, supplier_hotel_id, room mapping,
+          confidence, decided_by (model / reviewer). CSV + JSON.
+    DONE WHEN  One click downloads it; schema documented in README.
+    EFFORT 2 h
+
+---------------------------------------------------------------------
+ I. SCALE, SPEED, DEPLOYMENT   (P1)
+---------------------------------------------------------------------
+I1  Server-side batch run
+    STEPS  Run the pipeline in a worker thread on the server; the
+          browser only shows results. Same engine code (it is plain JS).
+    EFFORT 4 h
+
+I2  Scale test
+    STEPS  tools/bench.mjs with 50k and 200k generated listings: time,
+          memory, pairs per second. Fix the slowest step (likely
+          blocking + EM pattern counting).
+    DONE WHEN  200k listings finish in under 2 minutes on a laptop;
+          numbers in README.
+    EFFORT 4 h
+
+I3  Incremental update
+    STEPS  When one supplier sends new listings, block and score only
+          the new ones against existing entities; keep entity IDs.
+    DONE WHEN  Adding 500 listings to a 50k catalogue takes < 5 s and
+          no existing entity ID changes unless its members changed.
+    EFFORT 1 day (P2)
+
+---------------------------------------------------------------------
+ J. SECURITY AND ROBUSTNESS   (P0)
+---------------------------------------------------------------------
+J1  Harden the open catalogue route
+    NOTE  GET /api/feeds/catalogue is public ON PURPOSE: it serves open
+          data (OSM / Wikidata / Wikivoyage) and a test asserts that
+          reading is open while changing needs an account. Do not lock
+          it; make it cheap and abuse-proof instead.
+    STEPS  ETag + Cache-Control on the catalogue (it only changes when
+          a fetch job finishes), gzip (already done for /summary), and
+          a per-IP rate limit on the open GET routes.
+    DONE WHEN  A repeat request returns 304; 100 requests/second from
+          one IP are throttled (test added).
+    EFFORT 1 h
+
+J2  Bad input never crashes the app
+    STEPS  Fuzz test: empty names, null coordinates, 10k-character
+          descriptions, emoji, Arabic/Thai script, duplicate IDs.
+    DONE WHEN  Fuzz test of 10k random records passes with no throw.
+    EFFORT 2 h
+
+---------------------------------------------------------------------
+ K. PROOF   (P0)
+---------------------------------------------------------------------
+K1  Tests for everything added this round
+    STEPS  New tests for: room corpus, tour corpus, guard rules
+          (hotel vs apartments, far apart), stable entity IDs,
+          overridesForRun, pairKey, cleanHotelName, negation in tours.
+    DONE WHEN  npm test >= 70 tests, all green.
+    EFFORT 3 h
+
+K2  One command reproduces every number in the README
+    STEPS  npm run eval -> prints hotel live P/R/F1 per city, tour
+          live P/R/F1, room and tour corpus scores, simulation scores,
+          timings. Copy scratchpad scripts (eval.mjs, toureval.mjs,
+          roomcheck.mjs, tourcheck.mjs) into tools/ for this.
+    DONE WHEN  A judge runs one command and sees the README numbers.
+    EFFORT 2 h
+
+---------------------------------------------------------------------
+ L. DEMO, STORY, IMPACT   (P0)
+---------------------------------------------------------------------
+L1  Business impact numbers
+    STEPS  Translate results into TBO terms:
+          - duplicate listings removed: N (search page gets shorter)
+          - share of hotels where we found a cheaper like-for-like
+            offer, and the average saving
+          - review effort: 25,182 -> 413 pairs (98% less human work)
+          - time to onboard a new supplier: minutes, no labels needed
+    EFFORT 2 h
+
+L2  Five-minute demo (see Part 5)
+    EFFORT 3 h incl. two dry runs
+
+L3  README and pitch deck refresh with the new numbers
+    EFFORT 2 h
+
+
+=====================================================================
+ PART 4 - SCHEDULE
+=====================================================================
+
+Day 1  G1, G2, J1, K1, K2           (lock in what exists, make it safe)
+Day 2  E1 (chase keys first thing), B1, C2, E3, E2
+Day 3  A1, A2, C1
+Day 4  D1, D2, F1, F2
+Day 5  H1, H2, I1, I2, B3, C3, A3
+Day 6  G3, L1, L2, L3, two full dry runs, freeze code
+Stretch: I3, J2
+
+If only one day is available: G1, G2, J1, K2, B1, C2, L1, L2.
+That alone moves the score from ~59 to ~75.
+
+
+=====================================================================
+ PART 5 - DEMO SCRIPT (5 minutes)
+=====================================================================
+
+0:00  The problem in one picture: the same Dubai hotel listed 4 times
+      by 4 suppliers, with 4 names, 3 room names for the same room and
+      prices that cannot be compared.
+0:40  Load real data (OSM + Wikidata + feeds), 6,406 hotels. Lumina
+      learns the matching rules itself in under half a second - no
+      labelled data. Show the learned weights page.
+1:30  Result: F1 0.876 on real data, checked against Wikidata IDs we
+      never trained on. Show the per-city table, including the weak
+      city and why it is weak.
+2:10  Review: 413 uncertain pairs instead of 25,182. Clear five with
+      the keyboard. Reload the catalogue - decisions are kept.
+2:50  Rooms: "Dlx Dbl Rm City Vw" and "Deluxe Double, City View" become
+      one room; the cheapest like-for-like rate is shown, not the
+      cheapest rate.
+3:30  Activities: "Desert Safari with BBQ Dinner" vs "Evening Desert
+      Safari - BBQ dinner, shared 4x4 pickup" merged; "Lunch not
+      included" correctly read as no lunch.
+4:10  Ranking with reasons, supplier reliability, the export file.
+4:40  Business impact slide (L1) and what we need from TBO to go live:
+      staging keys and a sample of booking logs.
+
+
+=====================================================================
+ PART 6 - RISKS
+=====================================================================
+
+R1  No supplier API key arrives.
+    -> Keep simulated prices, label them clearly, put the adapter
+       contract and replay tests on screen to show it is ready.
+
+R2  A fix for Singapore/Bangkok lowers another city.
+    -> Every change is run against all five cities before it is kept
+       (K2 makes this one command). Revert if any city drops > 0.01.
+
+R3  Overfitting the corpora.
+    -> DEV / HOLDOUT split, fresh holdouts in B3 and C3, numbers
+       reported once and never tuned on.
+
+R4  Demo machine is slow or offline.
+    -> Ship a cached copy of the live catalogue (the backup DB already
+       exists in server/data) and a recorded video as fallback.
+
+R5  Live database damaged by a test run.
+    -> All analyses copy the DB into memory; a dated backup exists
+       (server/data/lumina.backup-2026-11-16.db). Keep it that way.
+
+
+=====================================================================
+ COMMANDS
+=====================================================================
+  npm test                     all automated tests
+  npx vite build               production build
+  node tools/bench.mjs         speed and simulated accuracy
+  npm run eval   (after K2)    every README number on real data
+=====================================================================

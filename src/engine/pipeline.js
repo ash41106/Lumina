@@ -1,6 +1,6 @@
 // Orchestrates the whole engine with progress reporting so the UI can animate each stage.
 import { generateWorld, setActiveCatalogue, SUPPLIERS, CITIES } from './generator.js';
-import { prepare, block, trainEM, cluster, evaluate, prCurve, goldenRecord } from './hotelMatcher.js';
+import { prepare, block, trainEM, cluster, evaluate, disagreements, prCurve, goldenRecord } from './hotelMatcher.js';
 import { mapRooms, roomAccuracy, parseRoom } from './rooms.js';
 import { matchTours, tourMetrics } from './tours.js';
 import { flagPrices, anomalyMetrics } from './anomaly.js';
@@ -16,6 +16,26 @@ export const STAGES = [
 ];
 
 const tick = () => new Promise((r) => setTimeout(r, 30));
+
+/**
+ * A review decision is stored against the two listings' own ids ("osm:1:node/123|wikidata:1:Q5"), not their position
+ * in a run, so it keeps applying after the catalogue is refetched and listings move around.
+ */
+export const pairKey = (idA, idB) => (idA < idB ? `${idA}|${idB}` : `${idB}|${idA}`);
+
+/** 53-bit string hash (cyrb53), printed in base 36. */
+function hashId(s) {
+  let h1 = 0xdeadbeef ^ s.length, h2 = 0x41c6ce57 ^ s.length;
+  for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); h1 = Math.imul(h1 ^ c, 2654435761); h2 = Math.imul(h2 ^ c, 1597334677); }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36);
+}
+/**
+ * A hotel's id is derived from its anchor listing (the member with the smallest listing id), so the same hotel keeps
+ * the same id from one run to the next and after a refetch. It changes only if that anchor leaves the group.
+ */
+export const entityId = (memberIds) => `H${hashId(memberIds.reduce((a, b) => (b < a ? b : a)))}`;
 
 /**
  * Wrap the server's live catalogue as a "world". Nothing here is generated: listings are exactly what the
@@ -65,33 +85,53 @@ export async function runPipeline(config, onProgress, realHotels = null, catalog
   const totalTrue = evaluate(records, records.map((_, i) => [i])).truePairs;
   return {
     config, live: !!live, world, records, pairs, em, roomAcc, tours, tourEval, reliability, supplierHistory,
+    indexOfId: new Map(records.map((r, i) => [r.id, i])),
     pr: prCurve(records, em.scored, totalTrue),
     totalComparisonsNaive: (records.length * (records.length - 1)) / 2,
     ms: Math.round(performance.now() - t0),
   };
 }
 
+/** Review decisions keyed by listing id → keyed by position in this run. Decisions about listings that are not in this run are skipped, not lost. */
+export function overridesForRun(run, overrides) {
+  const out = {};
+  for (const [key, v] of Object.entries(overrides || {})) {
+    const cut = key.indexOf('|');
+    if (cut < 0 || (v !== 'yes' && v !== 'no')) continue;
+    const a = run.indexOfId.get(key.slice(0, cut)), b = run.indexOfId.get(key.slice(cut + 1));
+    if (a === undefined || b === undefined || a === b) continue;
+    out[a < b ? `${a}-${b}` : `${b}-${a}`] = v;
+  }
+  return out;
+}
+
 /** Cheap downstream recompute when threshold / human reviews change. */
 export function resolveEntities(run, threshold, overrides) {
   const { records, em, reliability } = run;
-  const groups = cluster(records, em.scored, threshold, overrides);
+  const decided = overridesForRun(run, overrides);
+  const groups = cluster(records, em, threshold, decided);
   const metrics = evaluate(records, groups);
   const anomalies = [];
-  const entities = groups.map((ids, idx) => {
+  const entities = groups.map((ids) => {
+    const id = entityId(ids.map((i) => records[i].id));
     const golden = goldenRecord(records, ids, reliability);
     const rooms = mapRooms(records, ids);
     // Quarantine prices that are almost certainly feed errors before they can win a comparison.
-    const flags = flagPrices(rooms, `E${idx}`, golden.name);
+    const flags = flagPrices(rooms, id, golden.name);
     flags.forEach((f) => anomalies.push(f));
     const suspect = new Set(flags.map((f) => f.offerId));
     const leadOffers = [];
     const bySup = {};
     ids.forEach((i) => records[i].offers.forEach((o) => { if (o.available && !suspect.has(o.id)) (bySup[records[i].supplier] ||= []).push({ ...o, supplier: records[i].supplier }); }));
     Object.values(bySup).forEach((os) => leadOffers.push(os.sort((a, b) => a.price - b.price)[0]));
-    return { id: `E${idx}`, ids, golden, rooms, leadOffers, suppliers: [...new Set(ids.map((i) => records[i].supplier))] };
+    return { id, ids, golden, rooms, leadOffers, suppliers: [...new Set(ids.map((i) => records[i].supplier))] };
   });
-  const pairIndex = new Map(em.scored.map((e) => [`${e.i}-${e.j}`, e]));
-  return { groups, metrics, entities, pairIndex, anomalies, anomalyEval: anomalyMetrics(records, anomalies) };
+  return {
+    groups, metrics, entities, anomalies, anomalyEval: anomalyMetrics(records, anomalies),
+    decided: Object.keys(decided).length,
+    // Where the grouping and the known identities disagree, listed so a person can check each one.
+    audit: metrics.measurable ? disagreements(records, groups) : null,
+  };
 }
 
 export function supplierScorecards(run, entities) {

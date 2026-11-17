@@ -62,6 +62,7 @@ export function parseQuery(text, attractionNames = []) {
     if (/bbq|barbecue/.test(s)) add('meal', 'bbq', 'BBQ dinner');
     else if (/dinner/.test(s)) add('meal', 'dinner', 'Dinner');
     else if (/lunch/.test(s)) add('meal', 'lunch', 'Lunch');
+    else if (/breakfast/.test(s)) add('meal', 'breakfast', 'Breakfast');
     else if (/\b(meal|food)\b/.test(s)) add('meal', 'any', 'Meal included');
     if (/\bvip\b/.test(s)) add('ticket', 'vip', 'VIP access');
     else if (/skip[- ]the[- ]line|fast track|priority/.test(s)) add('ticket', 'skip', 'Skip-the-line');

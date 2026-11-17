@@ -1,0 +1,23 @@
+# Runs on every push and pull request: unit/API/corpus tests, production build, dependency audit and the
+# accuracy report. The live catalogue (server/data) is not in the repository, so the eval reports the
+# hand-labelled corpora, ranking and generated catalogues there; run `npm run eval` locally for live numbers.
+name: CI
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.13
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npx vite build
+      - run: npm audit --omit=dev --audit-level=moderate
+      - run: npm run eval

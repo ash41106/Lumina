@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Search, MapPin, Star, Phone, SlidersHorizontal, ExternalLink } from 'lucide-react';
+import { Search, MapPin, Star, Phone, SlidersHorizontal, ExternalLink, Download } from 'lucide-react';
+import { hotelMapping, roomMapping, toCsv } from '../engine/export';
 import { Card, SupplierChip, hue, initials, fmt, pct } from '../components/ui';
 import { FEATURES } from '../engine/hotelMatcher';
 import { CITIES, SUPPLIER_BY_ID } from '../engine/generator';
@@ -66,7 +67,33 @@ function MiniMap({ recs, golden }) {
   );
 }
 
-export default function Hotels({ run, resolved, threshold, setThreshold }) {
+/** Saves rows as a file in the browser. */
+function download(name, text, type) {
+  const url = URL.createObjectURL(new Blob([text], { type }));
+  const a = Object.assign(document.createElement('a'), { href: url, download: name });
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function ExportMenu({ run, resolved, overrides, threshold }) {
+  const stamp = new Date().toISOString().slice(0, 10);
+  const go = (kind, format) => {
+    const rows = kind === 'hotels' ? hotelMapping(run, resolved, overrides) : roomMapping(resolved);
+    if (format === 'csv') download(`lumina-${kind}-mapping-${stamp}.csv`, toCsv(rows), 'text/csv;charset=utf-8');
+    else download(`lumina-${kind}-mapping-${stamp}.json`, JSON.stringify({ generatedAt: new Date().toISOString(), threshold, rows }, null, 2), 'application/json');
+  };
+  return (
+    <div className="row wrap small" style={{ gap: 6, marginBottom: 10 }} data-testid="export">
+      <Download size={14} /> Export mapping:
+      <button className="btn ghost" onClick={() => go('hotels', 'csv')}>Hotels CSV</button>
+      <button className="btn ghost" onClick={() => go('hotels', 'json')}>JSON</button>
+      <button className="btn ghost" onClick={() => go('rooms', 'csv')}>Rooms CSV</button>
+      <button className="btn ghost" onClick={() => go('rooms', 'json')}>JSON</button>
+    </div>
+  );
+}
+
+export default function Hotels({ run, resolved, threshold, setThreshold, overrides }) {
   const { records, em } = run;
   const [q, setQ] = useState('');
   const [city, setCity] = useState('All');
@@ -78,8 +105,11 @@ export default function Hotels({ run, resolved, threshold, setThreshold }) {
   const sel = list.find((e) => e.id === selId) || list[0];
   const edges = useMemo(() => {
     if (!sel) return [];
-    const set = new Set(sel.ids);
-    return em.scored.filter((e) => set.has(e.i) && set.has(e.j)).sort((a, b) => a.prob - b.prob);
+    // Every candidate pair inside the group, including weak ones a reviewer joined by hand.
+    const out = [];
+    const ids = sel.ids.length > 40 ? sel.ids.slice(0, 40) : sel.ids;
+    for (let x = 0; x < ids.length; x++) for (let y = x + 1; y < ids.length; y++) { const e = em.edge(ids[x], ids[y]); if (e) out.push(e); }
+    return out.sort((a, b) => a.prob - b.prob);
   }, [sel, em]);
   const [edgeIdx, setEdgeIdx] = useState(0);
   const edge = edges[Math.min(edgeIdx, edges.length - 1)];
@@ -95,6 +125,7 @@ export default function Hotels({ run, resolved, threshold, setThreshold }) {
           <label className="row small"><input type="checkbox" checked={onlyMulti} onChange={(e) => setOnlyMulti(e.target.checked)} /> merged only</label>
           <span className="chip brand">{list.length} properties</span>
         </div>
+        <ExportMenu run={run} resolved={resolved} overrides={overrides} threshold={threshold} />
         <div className="row small" style={{ gap: 10, marginBottom: 10 }}><SlidersHorizontal size={14} /> Threshold <input type="range" min="0.3" max="0.99" step="0.01" value={threshold} onChange={(e) => setThreshold(Number(e.target.value))} style={{ flex: 1 }} /><b className="mono">{threshold.toFixed(2)}</b></div>
         <div className="scroll">
           {list.slice(0, 150).map((e) => (
@@ -129,7 +160,7 @@ export default function Hotels({ run, resolved, threshold, setThreshold }) {
                   <div className="tag-list">{sel.golden.amenities.slice(0, 10).map((a) => <span key={a.a} className="chip">{a.a}<span className="dim">×{a.votes}</span></span>)}</div>
                   {sel.golden.priceNote && <div className="small dim" style={{ marginTop: 8 }}>Guide price (Wikivoyage, not a live rate): {sel.golden.priceNote}</div>}
                   <div className="row small" style={{ marginTop: 10, gap: 14 }}>
-                    <span><b>{sel.golden.images.length}</b> unique images</span>
+                    <span title="The same photo sent by several suppliers under different links is kept once; links that are not pictures are dropped."><b>{sel.golden.images.length}</b> unique image{sel.golden.images.length === 1 ? '' : 's'}{sel.golden.imageStats.refs > sel.golden.images.length ? ` (from ${sel.golden.imageStats.refs} links)` : ''}</span>
                     <span><b className="best">+{pct(sel.golden.contentUplift, 0)}</b> content vs best single feed</span>
                   </div>
                 </div>

@@ -23,8 +23,9 @@ export const httpUrl = (u) => { const t = (u || '').trim(); return /^https?:\/\/
 export function commonsImage(fileOrUrl, width = 800) {
   if (!fileOrUrl) return null;
   let file = String(fileOrUrl).trim();
-  const m = file.match(/Special:FilePath\/([^?#]+)/i);
-  if (m) file = decodeURIComponent(m[1]);
+  // A Commons file page ("/wiki/File:X.jpg") is a web page, not a picture: use the file it describes.
+  const m = file.match(/Special:FilePath\/([^?#]+)/i) || file.match(/commons\.wikimedia\.org\/wiki\/(?:File|Image):([^?#]+)/i);
+  if (m) { try { file = decodeURIComponent(m[1]); } catch { file = m[1]; } }
   else if (/^https?:/i.test(file)) return /upload\.wikimedia\.org|commons\.wikimedia\.org/.test(file) ? file.replace(/^http:/, 'https:') : null;
   file = file.replace(/^(File|Image):/i, '').replace(/_/g, ' ').trim();
   if (!/\.(jpe?g|png|webp|gif|tiff?)$/i.test(file)) return null;

@@ -5,7 +5,7 @@ import { Card, SupplierChip, fmt } from '../components/ui';
 import { ask, EXAMPLES } from '../engine/ask';
 
 const BOARD = { RO: 'Room only', BB: 'Breakfast', HB: 'Half board', FB: 'Full board', AI: 'All inclusive' };
-const T = { shared: 'Shared transfer', private: 'Private transfer' }, M = { lunch: 'Lunch', dinner: 'Dinner', bbq: 'BBQ dinner' }, K = { skip: 'Skip-the-line', vip: 'VIP access' };
+const T = { shared: 'Shared transfer', private: 'Private transfer' }, M = { breakfast: 'Breakfast', lunch: 'Lunch', dinner: 'Dinner', bbq: 'BBQ dinner' }, K = { skip: 'Skip-the-line', vip: 'VIP access' };
 
 export default function Ask({ run, resolved }) {
   const [text, setText] = useState(EXAMPLES[0]);
@@ -75,7 +75,7 @@ export default function Ask({ run, resolved }) {
                 <div style={{ textAlign: 'right' }}><b style={{ fontSize: 20 }}>${fmt(x.offer.price)}</b><div><SupplierChip id={x.offer.supplier} /></div></div>
               </div>
               <div className="tag-list" style={{ marginTop: 10 }}>
-                <span className="chip">{x.room.cls} · {x.room.bed}{x.room.view !== 'None' ? ` · ${x.room.view} view` : ''}</span>
+                <span className="chip">{x.room.cls} · {x.room.bed === 'Unspecified' ? 'bed not stated' : x.room.bed}{x.room.view !== 'None' ? ` · ${x.room.view} view` : ''}</span>
                 <span className="chip teal">{BOARD[x.board]}</span>
                 <span className={`chip ${x.offer.refundable ? 'green' : ''}`}>{x.offer.refundable ? <><ShieldCheck size={11} /> Free cancel {x.offer.freeCancelDays}d</> : 'Non-refundable'}</span>
                 <span className="chip">{x.offer.payment}</span>

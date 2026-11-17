@@ -54,7 +54,7 @@ export default function Overview({ run, resolved, scorecards, threshold, setPage
         <Card delay={0.1}>
           <h3><Zap size={16} color="#8b5cf6" /> Match-probability distribution</h3>
           <p className="sub">The model learned to separate matches from non-matches without labels; most pairs sit clearly at 0 or 1. Pairs left of the pink line stay unmerged.</p>
-          <Histogram values={run.em.scored.map((e) => e.prob)} threshold={threshold} />
+          <Histogram counts={run.em.hist} threshold={threshold} />
         </Card>
         <Card delay={0.15}>
           <h3><Target size={16} color="#5b5bf6" /> Precision–recall</h3>

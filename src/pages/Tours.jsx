@@ -8,7 +8,15 @@ import { rankExperiences, TOUR_PERSONAS } from '../engine/tours';
 const Cancel = ({ v }) => v.cancellation === 'unknown' ? null : <span className={`chip ${v.cancellation === 'free' ? 'green' : ''}`}>{v.cancellation === 'free' ? 'Free cancellation' : 'Non-refundable'}</span>;
 
 const T = { none: null, shared: 'Shared transfer', private: 'Private transfer' };
-const M = { none: null, lunch: 'Lunch', dinner: 'Dinner', bbq: 'BBQ dinner' };
+const M = { none: null, breakfast: 'Breakfast', lunch: 'Lunch', dinner: 'Dinner', bbq: 'BBQ dinner' };
+const money = (v) => (v == null ? <span className="dim">price not given</span> : `$${fmt(v)}`);
+const TERMS = { free: 'Free cancellation', nonref: 'Non-refundable' };
+
+/** Options that set a package apart (time of day, group size...) and its duration band. */
+function Options({ v }) {
+  const items = [...(v.options || []), ...(v.band && v.band !== 'any' ? [v.band] : [])];
+  return items.length ? <div className="tag-list">{items.map((o) => <span key={o} className="chip">{o}</span>)}</div> : null;
+}
 const K = { standard: null, skip: 'Skip-the-line', vip: 'VIP access' };
 
 function Inclusions({ inc }) {
@@ -86,7 +94,7 @@ export default function Tours({ run }) {
                   {x.pick.variant.duration && <span className="row" style={{ gap: 4 }}><Clock size={12} />{x.pick.variant.duration}h</span>}
                   <span>{x.options} package{x.options > 1 ? 's' : ''} · from ${fmt(x.from)}</span>
                 </div>
-                <div className="row wrap" style={{ gap: 6 }}><Inclusions inc={x.pick.variant.inc} /><Cancel v={x.pick.variant} /></div>
+                <div className="row wrap" style={{ gap: 6 }}><Inclusions inc={x.pick.variant.inc} /><Options v={x.pick.variant} /><Cancel v={x.pick.variant} /></div>
               </div>
               <div style={{ textAlign: 'right' }}>
                 <div style={{ fontSize: 18, fontWeight: 800 }}>${fmt(x.pick.variant.min)}</div>
@@ -108,8 +116,9 @@ export default function Tours({ run }) {
                   {v.bestValue && <span className="ribbon"><Award size={10} /> Best value</span>}
                   <div className="row between wrap" style={{ gap: 8 }}>
                     <Inclusions inc={v.inc} />
-                    <div style={{ textAlign: 'right' }}><b style={{ fontSize: 17 }}>${fmt(v.min)}</b>{v.max > v.min && <span className="small dim"> – ${fmt(v.max)}</span>}<div className="small dim">≈ ${fmt(v.adjusted)} with inclusions' value removed</div></div>
+                    <div style={{ textAlign: 'right' }}><b style={{ fontSize: 17 }}>{money(v.min)}</b>{v.min != null && v.max > v.min && <span className="small dim"> – ${fmt(v.max)}</span>}{v.adjusted != null && <div className="small dim">≈ ${fmt(v.adjusted)} with inclusions' value removed</div>}</div>
                   </div>
+                  <div style={{ marginTop: 6 }}><Options v={v} /></div>
                   <div className="row small dim wrap" style={{ gap: 12, margin: '8px 0' }}>
                     {v.duration && <span className="row" style={{ gap: 4 }}><Clock size={12} />{v.duration}h</span>}
                     <span className="row" style={{ gap: 4 }}><Star size={12} />{(v.rating ?? 0).toFixed(2)} · {fmt(v.reviews)} reviews (merged)</span>
@@ -117,7 +126,7 @@ export default function Tours({ run }) {
                   </div>
                   {v.diff.length > 0 && <div className="tag-list" style={{ marginBottom: 8 }}>{v.diff.map((d) => <span key={d} className="chip rose">{d}</span>)}</div>}
                   <table><tbody>{v.offers.map((x) => (
-                    <tr key={x.r.id}><td style={{ width: 130 }}><SupplierChip id={x.r.supplier} /></td><td className="small">{x.r.title}<div className="dim">{x.p.source === 'nlp' ? 'inclusions read from text' : 'structured feed'}</div></td><td style={{ textAlign: 'right' }}><b>${fmt(x.r.price)}</b></td></tr>
+                    <tr key={x.r.id}><td style={{ width: 130 }}><SupplierChip id={x.r.supplier} /></td><td className="small">{x.r.title}<div className="dim">{x.p.source === 'nlp' ? 'inclusions read from text' : 'structured feed'}{TERMS[x.p.cancellation] ? ` · ${TERMS[x.p.cancellation]}` : ''}</div></td><td style={{ textAlign: 'right' }}><b>{money(x.r.price)}</b></td></tr>
                   ))}</tbody></table>
                 </motion.div>
               ))}

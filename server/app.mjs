@@ -45,7 +45,8 @@ function validateWorkspace(d) {
   if (typeof ov !== 'object' || Array.isArray(ov)) throw new HttpError(400, 'Invalid review decisions');
   const entries = Object.entries(ov);
   if (entries.length > 5000) throw new HttpError(400, 'Too many review decisions');
-  for (const [k, v] of entries) if (!/^\d+-\d+$/.test(k) || (v !== 'yes' && v !== 'no')) throw new HttpError(400, 'Invalid review decision');
+  // Keys are two listing IDs joined by "|" (older clients sent positions "12-40"; still accepted, ignored by the engine).
+  for (const [k, v] of entries) if (!(/^[^|\s]{1,200}\|[^|\s]{1,200}$/.test(k) || /^\d+-\d+$/.test(k)) || (v !== 'yes' && v !== 'no')) throw new HttpError(400, 'Invalid review decision');
   if (c.source !== undefined && c.source !== 'generated' && c.source !== 'real' && c.source !== 'live') throw new HttpError(400, 'Invalid data source');
   if (c.catalogueVersion !== undefined && !(Number.isInteger(c.catalogueVersion) && c.catalogueVersion >= 0)) throw new HttpError(400, 'Invalid catalogue version');
   return { config: { seed: c.seed, hotelsPerCity: c.hotelsPerCity, noise: c.noise, source: c.source || 'generated', ...(c.catalogueVersion !== undefined ? { catalogueVersion: c.catalogueVersion } : {}) }, threshold: d.threshold, overrides: ov };
@@ -54,7 +55,7 @@ function validateWorkspace(d) {
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.ico': 'image/x-icon', '.woff2': 'font/woff2', '.md': 'text/markdown; charset=utf-8', '.txt': 'text/plain; charset=utf-8' };
 const SECURITY = { 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'strict-origin-when-cross-origin', 'X-Frame-Options': 'DENY' };
 
-export function createApp({ dbPath = ':memory:', secureCookies = false, feeds: feedOptions = {}, staticDir = null } = {}) {
+export function createApp({ dbPath = ':memory:', secureCookies = false, feeds: feedOptions = {}, staticDir = null, rateLimit = 1200 } = {}) {
   const db = new DatabaseSync(dbPath);
   db.exec('PRAGMA busy_timeout = 5000');
   db.exec(`
@@ -91,6 +92,35 @@ export function createApp({ dbPath = ':memory:', secureCookies = false, feeds: f
   const throttleKey = (req, email) => `${req.socket.remoteAddress}|${email}`;
   const isThrottled = (key) => { const f = fails.get(key); if (!f) return false; if (Date.now() > f.reset) { fails.delete(key); return false; } return f.count >= LOGIN_MAX_FAILS; };
   const recordFail = (key) => { const f = fails.get(key); if (!f || Date.now() > f.reset) fails.set(key, { count: 1, reset: Date.now() + LOGIN_WINDOW_MS }); else f.count++; };
+
+  // Per-IP request budget for the whole API (a sliding one-minute window). Open data routes are cheap to call and
+  // expensive to answer, so they spend more of it.
+  const hits = new Map();
+  const overBudget = (req, cost) => {
+    const ip = req.socket.remoteAddress || '?', now = Date.now();
+    let h = hits.get(ip);
+    if (!h || now - h.start > 60_000) { h = { start: now, used: 0 }; hits.set(ip, h); }
+    h.used += cost;
+    if (hits.size > 10_000) for (const [k, v] of hits) if (now - v.start > 60_000) hits.delete(k);
+    return h.used > rateLimit ? Math.ceil((h.start + 60_000 - now) / 1000) : 0;
+  };
+
+  // Big open responses carry an ETag; a client that already has the same data gets 304 and no body.
+  const cached = new Map();
+  const sendCached = (req, res, name, key, build) => {
+    let c = cached.get(name);
+    if (!c || c.key !== key) {
+      const body = Buffer.from(JSON.stringify(build()));
+      c = { key, body, gz: gzipSync(body), etag: `"${createHash('sha1').update(body).digest('base64url').slice(0, 22)}"` };
+      cached.set(name, c);
+    }
+    const h = { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-cache', ETag: c.etag, Vary: 'Accept-Encoding', ...SECURITY };
+    if ((req.headers['if-none-match'] || '').split(',').map((s) => s.trim()).includes(c.etag)) { res.writeHead(304, h); return res.end(); }
+    const gz = /\bgzip\b/.test(req.headers['accept-encoding'] || '');
+    res.writeHead(200, gz ? { ...h, 'Content-Encoding': 'gzip' } : h);
+    res.end(gz ? c.gz : c.body);
+  };
+  const catalogueKey = (cat) => `${cat.version}|${cat.cities.length}|${cat.records.length}|${cat.tourRecords.length}|${cat.history.reduce((s, x) => s + x.bookings, 0)}`;
 
   const publicUser = (u) => ({ id: u.id, email: u.email, name: u.name, createdAt: u.created_at });
   const cookie = (value, maxAgeSec) => `${COOKIE}=${value}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${maxAgeSec}${secureCookies ? '; Secure' : ''}`;
@@ -148,7 +178,6 @@ export function createApp({ dbPath = ':memory:', secureCookies = false, feeds: f
   const checkEmail = (v) => { const e = str(v).trim().toLowerCase(); if (e.length > 254 || !EMAIL_RE.test(e)) throw new HttpError(400, 'Enter a valid email address', 'email'); return e; };
   const checkPassword = (v, field = 'password') => { const p = str(v); if (p.length < 8) throw new HttpError(400, 'Password must be at least 8 characters', field); if (p.length > 200) throw new HttpError(400, 'Password is too long', field); return p; };
 
-  let summaryCache = null;
   const routes = {
     'POST /api/auth/signup': async (req, res) => {
       const b = await readBody(req);
@@ -212,13 +241,15 @@ export function createApp({ dbPath = ':memory:', secureCookies = false, feeds: f
     },
     // ---- live catalogue: open data is readable by anyone, changing it needs an account
     'GET /api/feeds/status': async (_req, res) => send(res, 200, feeds.status()),
-    'GET /api/feeds/catalogue': async (_req, res) => send(res, 200, feeds.catalogue()),
+    'GET /api/feeds/catalogue': async (req, res) => {
+      const cat = feeds.catalogue();
+      sendCached(req, res, 'catalogue', catalogueKey(cat), () => { const { generatedAt: _t, ...rest } = cat; return { ...rest, generatedAt: Date.now() }; });
+    },
     // The engine run on the server over the whole live catalogue. Recomputed only when the catalogue changes.
-    'GET /api/feeds/summary': async (_req, res) => {
+    'GET /api/feeds/summary': async (req, res) => {
       const cat = feeds.catalogue();
       if (!cat.records.length) return send(res, 200, { empty: true });
-      if (summaryCache?.version !== cat.version) summaryCache = summarise(cat);
-      send(res, 200, summaryCache);
+      sendCached(req, res, 'summary', catalogueKey(cat), () => summarise(cat));
     },
     'POST /api/feeds/cities': async (req, res) => {
       auth(req);
@@ -251,6 +282,8 @@ export function createApp({ dbPath = ':memory:', secureCookies = false, feeds: f
     try {
       if (!handler && root && !path.startsWith('/api') && (req.method === 'GET' || req.method === 'HEAD') && serveStatic(req, res, path || '/')) return;
       if (!handler) throw new HttpError(404, 'Not found');
+      const wait = overBudget(req, /^GET \/api\/feeds\/(catalogue|summary)$/.test(`${req.method} ${path}`) ? 10 : 1);
+      if (wait) { res.setHeader('Retry-After', String(wait)); throw new HttpError(429, 'Too many requests. Try again in a minute.'); }
       await handler(req, res);
     } catch (err) {
       if (res.headersSent) return res.end();

@@ -11,20 +11,21 @@
     "ingest": "node tools/ingest.mjs",
     "bench": "node --max-old-space-size=6000 tools/bench.mjs",
     "start": "vite build && node server/index.mjs",
-    "test": "node --test tests/engine.test.mjs tests/api.test.mjs tests/feeds.test.mjs tests/pricing.test.mjs",
-    "test:e2e": "node tests/e2e.mjs"
+    "test": "node --test tests/engine.test.mjs tests/api.test.mjs tests/feeds.test.mjs tests/pricing.test.mjs tests/corpora.test.mjs",
+    "test:e2e": "node tests/e2e.mjs",
+    "eval": "node --max-old-space-size=6000 tools/eval.mjs"
   },
   "dependencies": {
     "framer-motion": "^11.11.17",
     "lucide-react": "^0.460.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
-    "react-router-dom": "^6.30.6"
+    "react-router-dom": "^7.18.5"
   },
   "devDependencies": {
-    "@vitejs/plugin-react": "^4.3.4",
+    "@vitejs/plugin-react": "^6.3.0",
     "puppeteer-core": "^25.17.0",
-    "vite": "^5.4.11"
+    "vite": "^8.3.8"
   },
   "overrides": {
     "rollup": "npm:@rollup/wasm-node@^4.27.0"

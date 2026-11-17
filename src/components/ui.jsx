@@ -104,9 +104,10 @@ export function LineChart({ series, height = 200, xLabel, yLabel, xDomain = [0, 
   );
 }
 
-export function Histogram({ values, bins = 25, threshold, height = 170 }) {
-  const counts = new Array(bins).fill(0);
-  values.forEach((v) => counts[Math.min(bins - 1, Math.floor(v * bins))]++);
+/** Pass either `values` (probabilities) or ready-made `counts` per bin. */
+export function Histogram({ values, counts: given, bins = given?.length || 25, threshold, height = 170 }) {
+  const counts = given ? given.slice() : new Array(bins).fill(0);
+  if (!given) values.forEach((v) => counts[Math.min(bins - 1, Math.floor(v * bins))]++);
   const logMax = Math.log1p(Math.max(...counts));
   return (
     <div>
