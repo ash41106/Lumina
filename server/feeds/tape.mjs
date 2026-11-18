@@ -16,7 +16,7 @@ import { FeedError } from './http.mjs';
 
 const DATE = /\b\d{4}-\d{2}-\d{2}\b|\b\d{2}-\d{2}-\d{4}\b|\b\d{2}\/\d{2}\/\d{4}\b/g;
 const SECRET_PARAM = /^(api[-_]?key|key|secret|token|access[-_]?token|client[-_]?secret|password|signature|sig)$/i;
-const SECRET_FIELD = /^(access_token|refresh_token|id_token|token|TokenId|password|client_secret)$/i;
+const SECRET_FIELD = /^(access_token|refresh_token|id_token|token|TokenId|password|client_secret|secretKey|transactionId)$/i;
 
 /** The URL without secret query parameters, so a tape can be shared. */
 export function cleanUrl(url) {
@@ -67,14 +67,14 @@ export function withTape(fetchImpl, { dir, mode, sources }) {
     if (mode === 'replay') {
       if (!existsSync(file)) throw Object.assign(new FeedError(`${sourceId}: this request is not on the tape (${cleanUrl(url)})`), { fatal: true });
       const t = JSON.parse(readFileSync(file, 'utf8'));
-      return new Response(typeof t.body === 'string' ? t.body : JSON.stringify(t.body), { status: t.status, headers: { 'content-type': t.contentType || 'application/json' } });
+      return new Response(typeof t.body === 'string' ? t.body : JSON.stringify(t.body), { status: t.status, headers: { 'content-type': t.contentType || 'application/json', ...(t.next ? { 'octo-next-page': t.next } : {}) } });
     }
     const res = await fetchImpl(url, opts);
     const text = await (typeof res.clone === 'function' ? res.clone() : res).text();
     let body = text;
     try { body = redact(JSON.parse(text)); } catch { /* not JSON: keep the text */ }
     mkdirSync(join(dir, sourceId), { recursive: true });
-    writeFileSync(file, JSON.stringify({ method, url: cleanUrl(url), status: res.status, contentType: res.headers?.get?.('content-type') ?? null, recordedAt: new Date().toISOString(), body }, null, 1));
+    writeFileSync(file, JSON.stringify({ method, url: cleanUrl(url), status: res.status, contentType: res.headers?.get?.('content-type') ?? null, next: res.headers?.get?.('octo-next-page') ?? undefined, recordedAt: new Date().toISOString(), body }, null, 1));
     return res;
   };
 }

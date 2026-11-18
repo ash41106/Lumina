@@ -11,7 +11,7 @@
     "ingest": "node tools/ingest.mjs",
     "bench": "node --max-old-space-size=6000 tools/bench.mjs",
     "start": "vite build && node server/index.mjs",
-    "test": "node --test tests/engine.test.mjs tests/api.test.mjs tests/feeds.test.mjs tests/pricing.test.mjs tests/corpora.test.mjs",
+    "test": "node --test tests/engine.test.mjs tests/api.test.mjs tests/feeds.test.mjs tests/pricing.test.mjs tests/suppliers.test.mjs tests/corpora.test.mjs",
     "test:e2e": "node tests/e2e.mjs",
     "eval": "node --max-old-space-size=6000 tools/eval.mjs",
     "llm-review": "node --max-old-space-size=6000 tools/llm-review.mjs",

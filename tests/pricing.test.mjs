@@ -67,7 +67,7 @@ test('stay dates and cancellation windows', () => {
 
 test('pricing suppliers stay off without keys and say which keys they need', () => {
   const off = createFeeds({ db: newDb(), env: {}, fetchImpl: async () => json({}), ...fast }).status().sources;
-  assert.deepEqual(off.filter((s) => s.kind === 'pricing').map((s) => [s.id, s.enabled]), [['tbo', false], ['hotelbeds', false], ['amadeus', false]]);
+  assert.deepEqual(off.filter((s) => s.kind === 'pricing').map((s) => [s.id, s.enabled]), [['tbo', false], ['hotelbeds', false], ['liteapi', false], ['octo', false], ['amadeus', false]]);
   assert.deepEqual(off.find((s) => s.id === 'tbo').needs, ['TBO_USERNAME', 'TBO_PASSWORD']);
   const on = createFeeds({ db: newDb(), env: { TBO_USERNAME: 'u', TBO_PASSWORD: 'p' }, fetchImpl: async () => json({}), ...fast }).status().sources;
   assert.equal(on.find((s) => s.id === 'tbo').enabled, true);
@@ -187,7 +187,8 @@ test('record and replay: real supplier answers are kept on disk without secrets 
     // Replay: no keys at all, and any request to a pricing host would throw.
     const open = async (url, opt) => { if (/hotelbeds|tbotechnology|amadeus/.test(url)) throw new Error(`network call to ${url}`); return fetchImpl(url, opt); };
     const rep = createFeeds({ db: newDb(), env: { LUMINA_RECHECK_SAMPLE: '4', LUMINA_REPLAY: dir }, fetchImpl: open, ...fast });
-    const st = rep.status().sources.filter((s) => s.kind === 'pricing');
+    const st = rep.status().sources.filter((s) => ['tbo', 'hotelbeds', 'amadeus'].includes(s.id));
+    assert.ok(rep.status().sources.filter((s) => ['liteapi', 'octo'].includes(s.id)).every((s) => !s.enabled), 'a supplier with no tape and no key stays off');
     assert.ok(st.every((s) => s.enabled && /Replaying/.test(s.note)), 'suppliers with a tape run without keys and say so');
     const { city: c2 } = await rep.addCity('Dubai');
     assert.deepEqual((await rep.ingestCity(c2)).filter((r) => !r.ok), []);

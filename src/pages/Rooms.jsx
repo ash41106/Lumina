@@ -59,6 +59,9 @@ export default function Rooms({ run, resolved }) {
                               <span className="small">{o.refundable ? <span className="best">Free cancel {o.freeCancelDays}d</span> : <span className="bad-text">Non-refundable</span>}</span>
                               <span className="small dim" title="What this offer costs if the traveller cancels 3 days before arrival">cancel 3d before: {cancelCost ? `$${fmt(cancelCost)}` : 'free'}</span>
                               {o.payment && <span className="small dim">{o.payment}</span>}
+                              {o.feesAtHotel > 0 && <span className="small dim" title="Taxes or fees the guest pays at the property. They are already added to the price shown.">incl. ${fmt(o.feesAtHotel)} paid at hotel</span>}
+                              {o.market?.price > 0 && (() => { const d = (o.price - o.market.price) / o.market.price; return <span className={`small ${d < 0 ? 'best' : 'bad-text'}`} title={`Reference selling price${o.market.source ? ` on ${o.market.source}` : ''}: $${fmt(o.market.price)}`}>{pct(Math.abs(d), 0)} {d < 0 ? 'below' : 'above'} {o.market.source || 'market'}</span>; })()}
+                              {o.perks?.length > 0 && <span className="small dim" title={o.perks.join(', ')}>+{o.perks.length} perk{o.perks.length > 1 ? 's' : ''}</span>}
                               {isBest && <span className="small best">cheapest {o.refundable ? 'refundable' : 'non-refundable'}</span>}
                             </div>
                           </td>

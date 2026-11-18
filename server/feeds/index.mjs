@@ -10,6 +10,8 @@ import { hotelbeds } from './sources/hotelbeds.mjs';
 import { amadeus } from './sources/amadeus.mjs';
 import { overture } from './sources/overture.mjs';
 import { foursquare } from './sources/foursquare.mjs';
+import { liteapi } from './sources/liteapi.mjs';
+import { octo } from './sources/octo.mjs';
 import { createDuck } from './duck.mjs';
 import { createFx, stay } from './pricing.mjs';
 import { withTape, hasTape } from './tape.mjs';
@@ -17,7 +19,7 @@ import { createImageMeta } from './images.mjs';
 
 // Content sources need no account. Pricing suppliers switch on when their keys are present in the environment.
 // Bulk sources (Overture, Foursquare) read public GeoParquet files with DuckDB, which is an optional dependency.
-export const ALL_SOURCES = [osm, wikidata, wikivoyage, overture, foursquare, tbo, hotelbeds, amadeus];
+export const ALL_SOURCES = [osm, wikidata, wikivoyage, overture, foursquare, tbo, hotelbeds, liteapi, octo, amadeus];
 const KINDS = [{ kind: 'hotel', method: 'hotels' }, { kind: 'tour', method: 'attractions' }];
 const MAX_CITIES = 12;
 
@@ -223,7 +225,7 @@ export function createFeeds({ db, env = process.env, fetchImpl, minGapMs, sleep,
           id, supplier: row.source, city, title: d.title, description: d.description || '', lat: d.lat, lng: d.lng, images: d.images || [], url: d.url || null,
           category: d.category || null, hours: d.hours || null, priceNote: d.priceNote || null, structured: d.structured || null,
           price: d.price ?? null, rating: d.rating ?? null, reviews: d.reviews ?? null, _truth: d._truth || null, gers: d.gers || null,
-          sitelinks: d.sitelinks ?? null, wiki: d.wiki || null, confidence: d.confidence ?? null,
+          sitelinks: d.sitelinks ?? null, wiki: d.wiki || null, confidence: d.confidence ?? null, octo: d.octo || null,
         });
       }
     }

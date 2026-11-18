@@ -7,7 +7,9 @@ import { tokenize, softSim, trigrams, jaroWinkler, haversine } from './text.js';
 import { cluster } from './hotelMatcher.js';
 
 const NOISE = new Set(['with', 'incl', 'including', 'includes', 'and', 'hotel', 'pickup', 'pick', 'up', 'shared', 'private', 'transfer', 'transfers', 'car', 'lunch', 'dinner', 'buffet', 'bbq', 'barbecue', 'skip', 'the', 'line', 'fast', 'track', 'vip', 'premium', 'access', 'guided', 'guide', 'live', 'tour', 'tours', 'ticket', 'tickets', 'entry', 'admission', 'experience', 'of', 'h', 'hrs', 'hours', 'half', 'full', 'day', 'by',
-  'at', 'in', 'on', 'to', 'from', 'for', 'a', 'an', 'or', 'plus', 'only', 'included', 'option', 'package']);
+  'at', 'in', 'on', 'to', 'from', 'for', 'a', 'an', 'or', 'plus', 'only', 'included', 'option', 'package',
+  // Cancellation terms belong to each supplier's offer, not to which package it is.
+  'non', 'refundable', 'nonrefundable', 'cancellation', 'cancellable', 'flexible']);
 const JOIN = new Set(['of', 'and', 'the', 'by', 'at', 'in', 'on']);
 /** When in the day it runs. Part of which package it is ("Sunset Cruise"), not of which attraction. */
 const TIMES = ['sunrise', 'sunset', 'morning', 'afternoon', 'evening', 'night', 'overnight', 'midnight', 'twilight'];
@@ -69,8 +71,9 @@ export function parseTour(rec) {
   // Title and description are separate statements: "…Guided Tour" followed by "No hotel pickup." must not read as one sentence.
   const all = `${rec.title}. ${rec.description || ''}`;
   const fromText = { ...readInclusions(all), duration: readDuration(all) };
-  const inc = rec.structured ? { ...fromText, ...rec.structured } : fromText;
-  inc.cancellation = readCancellation(all);
+  const inc = rec.structured ? { ...fromText, ...Object.fromEntries(Object.entries(rec.structured).filter(([, v]) => v != null)) } : fromText;
+  // A supplier's stated cancellation term (OCTO's cutoff) beats what the text seems to say.
+  inc.cancellation = rec.structured?.cancellation && rec.structured.cancellation !== 'unknown' ? rec.structured.cancellation : readCancellation(all);
   const cityTok = new Set(tokenize(rec.city));
   // Drop the city name from the matching key, including misspelt versions of it.
   const nearCity = (t) => [...cityTok].some((c) => c === t || (t.length > 3 && jaroWinkler(c, t) >= 0.85));
@@ -200,6 +203,9 @@ export function matchTours(recs, threshold = 0.74) {
     for (const [k, n] of perSource) { const key = k.slice(0, k.lastIndexOf('#')); if (n > 2) crowded.add(key); else uniqueKey.add(key); }
     const named = (pl) => pl.core.length >= 2 || (df.get(pl.core[0]) || 0) <= 3 || (pl.kinds.size > 0 && uniqueKey.has(keyOf(pl)) && !crowded.has(keyOf(pl)));
     const rare = (pl) => pl.core.length >= 2 || (df.get(pl.core[0]) || 0) <= 3;
+    // Products that each name the same mapped place, near it, are about that place even when their wording differs
+    // ("Eiffel Tower Guided Visit – Second floor" and "Eiffel Tower Second Floor Guided Tour").
+    const sells = new Map();
     for (let a = 0; a < ids.length; a++) for (let b = a + 1; b < ids.length; b++) {
       const A = parsed[ids[a]], B = parsed[ids[b]];
       const dist = A.r.lat != null && B.r.lat != null ? haversine(A.r.lat, A.r.lng, B.r.lat, B.r.lng) : null;
@@ -230,13 +236,25 @@ export function matchTours(recs, threshold = 0.74) {
         // A product belongs to a place when the place's whole name appears in the product's title.
         const [pl, pr] = A.place ? [A, B] : [B, A];
         if (dist != null && dist > 3000) continue;
-        if (named(pl.pl) && pl.pl.core.every((t) => pr.words.has(t))) link(ids[a], ids[b], 6);
+        if (named(pl.pl) && pl.pl.core.every((t) => pr.words.has(t))) {
+          link(ids[a], ids[b], 6);
+          const [placeId, productId] = A.place ? [ids[a], ids[b]] : [ids[b], ids[a]];
+          if (!sells.has(placeId)) sells.set(placeId, []);
+          sells.get(placeId).push(productId);
+        }
         continue;
       }
       // Where both listings carry coordinates, two places more than 1.5 km apart are not the same attraction.
       if (dist != null && dist > 1500) continue;
       const sim = Math.max(softSim(A.p.core, B.p.core, A.tri, B.tri), tokenSim(A.p.core, B.p.core) >= 0.9 ? 1 : 0);
       if (sim >= threshold) link(ids[a], ids[b], 2 + 8 * ((sim - threshold) / (1 - threshold)));
+    }
+    for (const prods of sells.values()) {
+      for (let a = 0; a < prods.length; a++) for (let b = a + 1; b < prods.length; b++) {
+        const A = parsed[prods[a]], B = parsed[prods[b]];
+        if (A.r.lat != null && B.r.lat != null && haversine(A.r.lat, A.r.lng, B.r.lat, B.r.lng) > 3000) continue;
+        link(prods[a], prods[b], 4);
+      }
     }
   }
   // Average linkage, as for hotels: a group only takes in a listing that fits the group as a whole, so "Galerie A"
