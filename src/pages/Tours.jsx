@@ -50,6 +50,23 @@ function LiveAttractions({ atts }) {
               <div className="row wrap" style={{ gap: 6, margin: '8px 0' }}>{[...new Set(a.members.map((x) => x.r.supplier))].map((id) => <SupplierChip key={id} id={id} />)}</div>
               {desc && <p className="small" style={{ lineHeight: 1.55, color: 'var(--ink2)', margin: '0 0 6px' }}>{desc.length > 220 ? `${desc.slice(0, 220)}…` : desc}</p>}
               {(hours || note) && <div className="small dim">{[hours && `Open: ${hours}`, note && `Guide price: ${note}`].filter(Boolean).join(' · ')}</div>}
+              {/* What the listings' own text says is included, read by the same parser that separates supplier packages. */}
+              {(() => {
+                const told = a.variants.filter((v) => v.inc.transfer !== 'none' || v.inc.meal !== 'none' || v.inc.ticket !== 'standard' || v.inc.guide || v.duration || v.cancellation !== 'unknown');
+                if (!told.length) return null;
+                return (
+                  <div style={{ marginTop: 6 }} data-testid="live-inclusions">
+                    <div className="small dim">{told.length > 1 ? `${told.length} different offers kept apart, read from the listing text:` : 'Read from the listing text:'}</div>
+                    {told.slice(0, 3).map((v) => (
+                      <div key={v.sig} className="row wrap" style={{ gap: 6, marginTop: 4 }}>
+                        <Inclusions inc={v.inc} />
+                        {v.duration && <span className="chip"><Clock size={11} />{v.duration} h</span>}
+                        <Cancel v={v} />
+                      </div>
+                    ))}
+                  </div>
+                );
+              })()}
               {a.members.length > 1 && <div className="small dim" style={{ marginTop: 6 }}>Listed as: {[...new Set(a.members.map((x) => x.r.title))].slice(0, 4).join(' · ')}</div>}
               <details className="small" style={{ marginTop: 8 }} data-testid="attraction-why">
                 <summary className="dim" style={{ cursor: 'pointer' }}>#{i + 1} · why this position</summary>
