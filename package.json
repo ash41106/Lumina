@@ -13,7 +13,9 @@
     "start": "vite build && node server/index.mjs",
     "test": "node --test tests/engine.test.mjs tests/api.test.mjs tests/feeds.test.mjs tests/pricing.test.mjs tests/corpora.test.mjs",
     "test:e2e": "node tests/e2e.mjs",
-    "eval": "node --max-old-space-size=6000 tools/eval.mjs"
+    "eval": "node --max-old-space-size=6000 tools/eval.mjs",
+    "llm-review": "node --max-old-space-size=6000 tools/llm-review.mjs",
+    "fsq-bench": "node --max-old-space-size=8000 tools/fsq-benchmark.mjs"
   },
   "dependencies": {
     "framer-motion": "^11.11.17",
@@ -23,6 +25,7 @@
     "react-router-dom": "^7.18.5"
   },
   "devDependencies": {
+    "@anthropic-ai/sdk": "^1.10.0",
     "@vitejs/plugin-react": "^6.3.0",
     "puppeteer-core": "^25.17.0",
     "vite": "^8.3.8"
@@ -32,5 +35,8 @@
   },
   "engines": {
     "node": ">=22.13"
+  },
+  "optionalDependencies": {
+    "@duckdb/node-api": "^1.5.6-r.2"
   }
 }

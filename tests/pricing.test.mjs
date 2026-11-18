@@ -164,3 +164,35 @@ test('offers in a currency with no known rate are dropped, not guessed', async (
   await feeds.ingestCity(city);
   assert.equal(feeds.catalogue().records.find((r) => r.supplier === 'amadeus').offers.length, 0, 'AED has no rate in this table');
 });
+
+test('record and replay: real supplier answers are kept on disk without secrets and replayed with no keys and no network', async () => {
+  const { mkdtempSync, readdirSync, readFileSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const dir = mkdtempSync(join(tmpdir(), 'lumina-tape-'));
+  try {
+    const SECRETS = { TBO_USERNAME: 'tbo-user-77', TBO_PASSWORD: 'tbo-pass-88', HOTELBEDS_API_KEY: 'hb-key-99', HOTELBEDS_SECRET: 'hb-secret-11', AMADEUS_CLIENT_ID: 'am-id-22', AMADEUS_CLIENT_SECRET: 'am-secret-33' };
+    const { fetchImpl } = supplierStub();
+    const rec = createFeeds({ db: newDb(), env: { ...SECRETS, LUMINA_RECHECK_SAMPLE: '4', LUMINA_RECORD: dir }, fetchImpl, ...fast });
+    const { city } = await rec.addCity('Dubai');
+    assert.deepEqual((await rec.ingestCity(city)).filter((r) => !r.ok), []);
+    const recorded = rec.catalogue().records.filter((r) => r.offers.length);
+
+    // Only pricing suppliers are taped, and no key, password, signature or token is written down.
+    assert.deepEqual(readdirSync(dir).sort(), ['amadeus', 'hotelbeds', 'tbo']);
+    const all = readdirSync(dir).flatMap((s) => readdirSync(join(dir, s)).map((f) => readFileSync(join(dir, s, f), 'utf8'))).join('\n');
+    for (const v of Object.values(SECRETS)) assert.ok(!all.includes(v), `secret ${v} is not on the tape`);
+    assert.ok(!all.includes('"tok"'), 'access tokens are blanked');
+
+    // Replay: no keys at all, and any request to a pricing host would throw.
+    const open = async (url, opt) => { if (/hotelbeds|tbotechnology|amadeus/.test(url)) throw new Error(`network call to ${url}`); return fetchImpl(url, opt); };
+    const rep = createFeeds({ db: newDb(), env: { LUMINA_RECHECK_SAMPLE: '4', LUMINA_REPLAY: dir }, fetchImpl: open, ...fast });
+    const st = rep.status().sources.filter((s) => s.kind === 'pricing');
+    assert.ok(st.every((s) => s.enabled && /Replaying/.test(s.note)), 'suppliers with a tape run without keys and say so');
+    const { city: c2 } = await rep.addCity('Dubai');
+    assert.deepEqual((await rep.ingestCity(c2)).filter((r) => !r.ok), []);
+    const replayed = rep.catalogue().records.filter((r) => r.offers.length);
+    const view = (rs) => rs.map((r) => [r.supplier, r.name, r.offers.map((o) => [o.rawName, o.price, o.refundable])]).sort();
+    assert.deepEqual(view(replayed), view(recorded), 'replay gives the same priced catalogue');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

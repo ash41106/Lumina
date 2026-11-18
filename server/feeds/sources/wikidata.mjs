@@ -42,6 +42,29 @@ async function run(city, classes, http, opts) {
   return { items: [...items.values()], skipped };
 }
 
+/**
+ * Other names of the hotels around the city: English alternative labels, the official name (P1448) and the name of
+ * the hotel this one replaced (P1365). A separate light query, so a failure costs the aliases, never the hotels.
+ */
+async function hotelAliases(city, http) {
+  const q = `SELECT ?h ?alt WHERE {
+  SERVICE wikibase:around { ?h wdt:P625 ?c . bd:serviceParam wikibase:center "Point(${city.lng} ${city.lat})"^^geo:wktLiteral . bd:serviceParam wikibase:radius "${Math.round(city.radiusKm)}" . }
+  ?h wdt:P31/wdt:P279* ${HOTEL} .
+  { ?h skos:altLabel ?alt . FILTER(LANG(?alt) = "en") } UNION { ?h wdt:P1448 ?alt } UNION { ?h wdt:P1365 ?prev . ?prev rdfs:label ?alt . FILTER(LANG(?alt) = "en") }
+} LIMIT 6000`;
+  const out = new Map();
+  try {
+    const data = await http(`${ENDPOINT}?format=json&query=${encodeURIComponent(q)}`, { headers: { Accept: 'application/sparql-results+json' }, timeoutMs: 60000, retries: 1 });
+    for (const b of data.results?.bindings || []) {
+      const qid = b.h?.value?.split('/').pop(), alt = (b.alt?.value || '').trim();
+      if (!qid || !hasLatin(alt) || alt.length > 80) continue;
+      if (!out.has(qid)) out.set(qid, []);
+      if (!out.get(qid).includes(alt)) out.get(qid).push(alt);
+    }
+  } catch { /* aliases are a bonus */ }
+  return out;
+}
+
 export const wikidata = {
   id: 'wikidata', name: 'Wikidata', color: '#6366f1', kind: 'content',
   licence: 'CC0', homepage: 'https://www.wikidata.org/wiki/Wikidata:Licensing', needs: [],
@@ -49,7 +72,8 @@ export const wikidata = {
 
   async hotels(city, { http }) {
     const { items, skipped } = await run(city, [HOTEL], http, { deep: true });
-    return { records: items.map((it) => ({ ...it, stars: null, rating: null, amenities: [] })), skipped };
+    const aliases = await hotelAliases(city, http);
+    return { records: items.map((it) => ({ ...it, aliases: (aliases.get(it.sourceId) || []).filter((a) => a !== it.name).slice(0, 5), stars: null, rating: null, amenities: [] })), skipped };
   },
 
   async attractions(city, { http }) {

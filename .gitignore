@@ -5,3 +5,6 @@ tests/screenshots
 tools/.venv
 __pycache__
 .env
+tools/out
+# Recorded supplier answers (LUMINA_RECORD): supplier terms usually forbid publishing them
+server/feeds/recorded

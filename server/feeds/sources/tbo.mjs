@@ -38,6 +38,7 @@ export const tbo = {
   id: 'tbo', name: 'TBO Holidays', color: '#ef4444', kind: 'pricing',
   licence: 'TBO API terms', homepage: 'https://www.tbo.com/',
   needs: ['TBO_USERNAME', 'TBO_PASSWORD'],
+  hosts: [/(^|\.)tbotechnology\.in$/, /(^|\.)tboholidays\.com$/],
   enabled: (env) => !!(env.TBO_USERNAME && env.TBO_PASSWORD),
 
   async hotels(city, { http, env, fx }) {

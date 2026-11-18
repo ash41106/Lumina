@@ -32,6 +32,18 @@ export function commonsImage(fileOrUrl, width = 800) {
   return `https://commons.wikimedia.org/wiki/Special:FilePath/${encodeURIComponent(file)}?width=${width}`;
 }
 
+/**
+ * A name one source gives to several places in the same city ("Waytostay", a holiday-rental operator) names an
+ * operator or brand, not a property: those listings cannot be told apart by name, so they are left out.
+ */
+export function dropRepeatedNames(records, max = 3) {
+  const key = (r) => String(r.name || r.title || '').toLowerCase().normalize('NFD').replace(/[^a-z0-9]+/g, ' ').trim();
+  const n = new Map();
+  for (const r of records) n.set(key(r), (n.get(key(r)) || 0) + 1);
+  const kept = records.filter((r) => n.get(key(r)) <= max);
+  return { kept, dropped: records.length - kept.length };
+}
+
 /** Keep the richest records when a source returns more than the cap. */
 export function capByRichness(records, cap) {
   if (records.length <= cap) return { kept: records, dropped: 0 };

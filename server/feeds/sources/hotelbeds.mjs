@@ -34,6 +34,7 @@ export const hotelbeds = {
   id: 'hotelbeds', name: 'Hotelbeds', color: '#ec4899', kind: 'pricing',
   licence: 'Hotelbeds API terms', homepage: 'https://developer.hotelbeds.com/',
   needs: ['HOTELBEDS_API_KEY', 'HOTELBEDS_SECRET'],
+  hosts: [/(^|\.)hotelbeds\.com$/],
   enabled: (env) => !!(env.HOTELBEDS_API_KEY && env.HOTELBEDS_SECRET),
 
   async hotels(city, { http, env, fx }) {

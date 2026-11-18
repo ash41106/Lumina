@@ -45,6 +45,10 @@ export const amadeus = {
   id: 'amadeus', name: 'Amadeus', color: '#06b6d4', kind: 'pricing',
   licence: 'Amadeus for Developers terms', homepage: 'https://developers.amadeus.com/legal/terms-of-service',
   needs: ['AMADEUS_CLIENT_ID', 'AMADEUS_CLIENT_SECRET'],
+  hosts: [/(^|\.)amadeus\.com$/],
+  // Amadeus closed its Self-Service portal, and with it the free test keys, on 17 July 2026. The adapter still works
+  // with Amadeus Enterprise credentials (set AMADEUS_HOST to the host Amadeus gives you).
+  note: 'Self-Service closed 17 July 2026. Enterprise keys only.',
   enabled: (env) => !!(env.AMADEUS_CLIENT_ID && env.AMADEUS_CLIENT_SECRET),
 
   async hotels(city, { http, env, fx }) {

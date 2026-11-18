@@ -56,6 +56,9 @@ async function cityPages(city, http) {
   return pages;
 }
 
+/** "formerly Swissôtel; Nai Lert Park" → ['Swissôtel', 'Nai Lert Park'], keeping only names the matcher can read. */
+const aliasList = (s) => (s || '').split(/[;,/]| or /).map((x) => x.replace(/^\s*(formerly|previously|ex|also known as|aka)\b[\s:.-]*/i, '').trim()).filter((x) => hasLatin(x) && x.length <= 80).slice(0, 4);
+
 function listing(tpl, pageTitle, n) {
   const a = tpl.args;
   const name = plain(a.name), lat = num(a.lat), lng = num(a.long);
@@ -64,6 +67,8 @@ function listing(tpl, pageTitle, n) {
     sourceId: `${pageTitle}#${n}`, name, lat, lng,
     address: plain(a.address) || null, phone: firstPhone(a.phone), url: httpUrl(a.url),
     images: [commonsImage(a.image)].filter(Boolean), description: clip(plain(a.content), 600),
+    // "alt" holds other names the place goes by ("formerly the Swissôtel", a local-language name).
+    aliases: aliasList(plain(a.alt)).filter((x) => x !== name),
     _truth: /^Q\d+$/.test(a.wikidata || '') ? a.wikidata : null,
   };
 }

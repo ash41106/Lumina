@@ -8,10 +8,15 @@ import { wikivoyage } from './sources/wikivoyage.mjs';
 import { tbo } from './sources/tbo.mjs';
 import { hotelbeds } from './sources/hotelbeds.mjs';
 import { amadeus } from './sources/amadeus.mjs';
+import { overture } from './sources/overture.mjs';
+import { foursquare } from './sources/foursquare.mjs';
+import { createDuck } from './duck.mjs';
 import { createFx, stay } from './pricing.mjs';
+import { withTape, hasTape } from './tape.mjs';
 
 // Content sources need no account. Pricing suppliers switch on when their keys are present in the environment.
-export const ALL_SOURCES = [osm, wikidata, wikivoyage, tbo, hotelbeds, amadeus];
+// Bulk sources (Overture, Foursquare) read public GeoParquet files with DuckDB, which is an optional dependency.
+export const ALL_SOURCES = [osm, wikidata, wikivoyage, overture, foursquare, tbo, hotelbeds, amadeus];
 const KINDS = [{ kind: 'hotel', method: 'hotels' }, { kind: 'tour', method: 'attractions' }];
 const MAX_CITIES = 12;
 
@@ -33,9 +38,23 @@ const SCHEMA = `
 
 const km = (lat1, lng1, lat2, lng2) => Math.hypot((lat2 - lat1) * 111.32, (lng2 - lng1) * 111.32 * Math.cos((lat1 * Math.PI) / 180));
 
-export function createFeeds({ db, env = process.env, fetchImpl, minGapMs, sleep, sources = ALL_SOURCES, maxPerSource = Number(env.LUMINA_MAX_PER_SOURCE) || 700 } = {}) {
+export function createFeeds({ db, env = process.env, fetchImpl, minGapMs, sleep, sources = ALL_SOURCES, maxPerSource = Number(env.LUMINA_MAX_PER_SOURCE) || 700, bulk } = {}) {
   db.exec(SCHEMA);
-  const http = makeHttp({ fetchImpl, minGapMs, sleep });
+  // Bulk sources read object storage directly, not through fetch, so a caller that stubs fetch (a test) gets them
+  // only when it also passes a bulk reader factory.
+  const bulkFor = bulk ?? (fetchImpl ? null : (s) => createDuck({ setup: typeof s.bulkSetup === 'function' ? s.bulkSetup(env) : s.bulkSetup || [] }));
+  const ducks = new Map();
+  const duckOf = (s) => { if (!ducks.has(s.id)) ducks.set(s.id, bulkFor(s)); return ducks.get(s.id); };
+  // LUMINA_RECORD / LUMINA_REPLAY: keep real supplier answers on disk, or answer from them (see tape.mjs).
+  const tapeDir = env.LUMINA_REPLAY || env.LUMINA_RECORD || null;
+  const replaying = !!env.LUMINA_REPLAY;
+  if (tapeDir) fetchImpl = withTape(fetchImpl || globalThis.fetch, { dir: tapeDir, mode: replaying ? 'replay' : 'record', sources });
+  // A taped supplier replays without keys. Adapters still sign their requests, so they get placeholders; nothing
+  // they sign leaves the process, because replay answers those hosts from disk.
+  const keyed = env;
+  const taped = (s) => replaying && s.kind === 'pricing' && hasTape(tapeDir, s.id);
+  if (replaying) env = { ...Object.fromEntries(sources.filter(taped).flatMap((s) => s.needs.map((k) => [k, 'replay']))), ...env };
+  const http = makeHttp({ fetchImpl, minGapMs: replaying ? 0 : minGapMs, sleep });
   const fx = createFx({ db, http });
   const ctx = { http, env, fx };
   const q = {
@@ -56,8 +75,10 @@ export function createFeeds({ db, env = process.env, fetchImpl, minGapMs, sleep,
     recheckStats: db.prepare('SELECT source, COUNT(*) AS n, SUM(ok) AS ok, SUM(changed) AS changed, AVG(ms) AS ms FROM feed_rechecks GROUP BY source'),
   };
   const cityOf = (row) => row && { id: row.id, name: row.name, country: row.country, cc: row.cc, lat: row.lat, lng: row.lng, radiusKm: row.radius_km, osmType: row.osm_type, osmId: row.osm_id };
-  const enabled = () => sources.filter((s) => s.enabled(env));
-  const meta = (s) => ({ id: s.id, name: s.name, color: s.color, kind: s.kind, licence: s.licence, homepage: s.homepage, needs: s.needs, enabled: !!s.enabled(env) });
+  // When replaying, a pricing supplier with recorded answers runs without keys.
+  const isOn = (s) => !!s.enabled(env) && (!s.bulk || !!bulkFor);
+  const enabled = () => sources.filter(isOn);
+  const meta = (s) => ({ id: s.id, name: s.name, color: s.color, kind: s.kind, licence: s.licence, homepage: s.homepage, needs: s.needs, note: taped(s) && !s.enabled(keyed) ? 'Replaying recorded answers' : s.note ?? null, enabled: isOn(s) });
 
   /** Place name → city row, using OpenStreetMap's geocoder. */
   async function geocode(name) {
@@ -90,7 +111,7 @@ export function createFeeds({ db, env = process.env, fetchImpl, minGapMs, sleep,
   async function ingestOne(source, kind, method, city) {
     const t0 = Date.now();
     try {
-      const res = await source[method](city, ctx);
+      const res = await source[method](city, source.bulk ? { ...ctx, bulk: duckOf(source) } : ctx);
       const { kept, dropped } = capByRichness(res.records, maxPerSource);
       const now = Date.now();
       db.exec('BEGIN');
@@ -129,10 +150,11 @@ export function createFeeds({ db, env = process.env, fetchImpl, minGapMs, sleep,
     return picks.length;
   }
 
-  async function ingestCity(city, onStep) {
+  /** Fetch every enabled source for a city, or only the sources named in `only` (ids). */
+  async function ingestCity(city, onStep, { only } = {}) {
     const results = [];
     // Different hosts can be fetched side by side; each source handles its own two kinds in turn.
-    await Promise.all(enabled().map(async (source) => {
+    await Promise.all(enabled().filter((s) => !only || only.includes(s.id)).map(async (source) => {
       for (const { kind, method } of KINDS) {
         if (typeof source[method] !== 'function') continue;
         onStep?.(`${source.name}: ${kind === 'hotel' ? 'hotels' : 'attractions'}`);
@@ -190,15 +212,15 @@ export function createFeeds({ db, env = process.env, fetchImpl, minGapMs, sleep,
       used.add(row.source);
       if (row.kind === 'hotel') {
         records.push({
-          id, supplier: row.source, city, name: d.name, lat: d.lat, lng: d.lng, address: d.address || null, phone: d.phone || null,
+          id, supplier: row.source, city, name: d.name, aliases: Array.isArray(d.aliases) && d.aliases.length ? d.aliases : undefined, lat: d.lat, lng: d.lng, address: d.address || null, phone: d.phone || null,
           stars: d.stars || null, rating: d.rating || null, amenities: d.amenities || [], images: d.images || [], description: d.description || '',
-          url: d.url || null, priceNote: d.priceNote || null, offers: d.offers || [], _truth: d._truth || null,
+          url: d.url || null, priceNote: d.priceNote || null, offers: d.offers || [], _truth: d._truth || null, gers: d.gers || null,
         });
       } else {
         tourRecords.push({
           id, supplier: row.source, city, title: d.title, description: d.description || '', lat: d.lat, lng: d.lng, images: d.images || [], url: d.url || null,
           category: d.category || null, hours: d.hours || null, priceNote: d.priceNote || null, structured: d.structured || null,
-          price: d.price ?? null, rating: d.rating ?? null, reviews: d.reviews ?? null, _truth: d._truth || null,
+          price: d.price ?? null, rating: d.rating ?? null, reviews: d.reviews ?? null, _truth: d._truth || null, gers: d.gers || null,
         });
       }
     }

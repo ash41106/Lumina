@@ -1,6 +1,7 @@
 // Fetch live data for one or more cities from the command line:
 //   npm run ingest -- "Dubai" "Paris"        add (if new) and fetch these cities
 //   npm run ingest                           refresh every city already in the catalogue
+//   npm run ingest -- --only=overture,foursquare   fetch only these sources (keeps the others' stored copy)
 import { mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -15,7 +16,8 @@ const db = new DatabaseSync(join(dataDir, 'lumina.db'));
 db.exec('PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000');
 const feeds = createFeeds({ db });
 
-const names = process.argv.slice(2);
+const only = process.argv.find((a) => a.startsWith('--only='))?.slice(7).split(',').filter(Boolean);
+const names = process.argv.slice(2).filter((a) => !a.startsWith('--'));
 const cities = [];
 for (const name of names) {
   try { const { city, created } = await feeds.addCity(name); cities.push(city); console.log(`${created ? 'Added' : 'Found'} ${city.name}, ${city.country} (${city.lat.toFixed(3)}, ${city.lng.toFixed(3)}, radius ${city.radiusKm.toFixed(0)} km)`); }
@@ -23,7 +25,7 @@ for (const name of names) {
 }
 for (const city of names.length ? cities : feeds.cities()) {
   console.log(`\n${city.name}`);
-  const results = await feeds.ingestCity(city, (step) => console.log(`  fetching ${step}…`));
+  const results = await feeds.ingestCity(city, (step) => console.log(`  fetching ${step}…`), { only });
   for (const r of results) console.log(`  ${r.ok ? 'ok  ' : 'FAIL'} ${r.source.padEnd(11)} ${r.kind.padEnd(5)} ${r.ok ? `${r.count} records` : r.error}`);
   if (results.some((r) => !r.ok)) process.exitCode = 1;
 }

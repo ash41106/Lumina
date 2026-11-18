@@ -274,3 +274,44 @@ test('robustness: 2,000 malformed records never crash the engine', async () => {
   for (let i = 0; i < 300; i++) { parseRoom(junk()); parseTour({ title: junk(), description: junk(), city: 'X', structured: null }); }
   matchTours(Array.from({ length: 300 }, (_, i) => ({ id: `t${i}`, supplier: pick(['a', 'b']), city: 'Paris', title: junk() || 'x', description: junk(), lat: pick([48.85, null]), lng: pick([2.35, null]), price: pick([null, 10, 0]), images: [] })));
 });
+
+test('bulk sources: Overture and Foursquare rows become listings with GERS IDs, inside the city only, closed and unreadable places dropped', async () => {
+  const { fetchImpl } = stubFetch();
+  const queries = [];
+  const OVERTURE = [
+    { id: 'gers-delmon', names: JSON.stringify({ primary: 'فندق دلمون', common: { en: 'Delmon Hotel' } }), confidence: 0.93, websites: '["http://delmon.example"]', phones: '["+97142214711"]', addresses: JSON.stringify([{ freeform: '12 Al Rigga Rd', locality: 'Dubai' }]), cat: 'hotel', lat: 25.2662, lng: 55.3156, sources: JSON.stringify([{ dataset: 'meta' }, { dataset: 'Microsoft' }]) },
+    { id: 'gers-arabic-only', names: JSON.stringify({ primary: 'فندق' }), confidence: 0.9, websites: null, phones: null, addresses: null, cat: 'hotel', lat: 25.2, lng: 55.27, sources: null },
+    { id: 'gers-far', names: JSON.stringify({ primary: 'Hotel Far Away' }), confidence: 0.9, websites: null, phones: null, addresses: null, cat: 'hotel', lat: 26.9, lng: 56.9, sources: null },
+    { id: 'gers-museum', names: JSON.stringify({ primary: 'Dubai Museum' }), confidence: 0.95, websites: null, phones: null, addresses: null, cat: 'museum', lat: 25.2633, lng: 55.2972, sources: null },
+  ];
+  const FSQ = [
+    { id: 'fsq-1', name: 'Delmon Hotel', lat: 25.2663, lng: 55.3155, address: 'Al Rigga Rd', locality: 'Dubai', postcode: null, tel: '04 221 4711', website: 'delmon.example', labels: '["Travel and Transportation > Lodging > Hotel"]', date_refreshed: '2024-10-01' },
+    { id: 'fsq-2', name: 'Some Vacation Flat', lat: 25.2, lng: 55.27, address: null, locality: null, postcode: null, tel: null, website: null, labels: '["Travel and Transportation > Lodging > Vacation Rental"]', date_refreshed: null },
+    { id: 'fsq-3', name: 'Dubai Museum', lat: 25.2634, lng: 55.2971, address: null, locality: null, postcode: null, tel: null, website: null, labels: '["Arts and Entertainment > Museum > History Museum"]', date_refreshed: null },
+  ];
+  const bulk = (s) => ({ query: async (key, sql) => { queries.push({ source: s.id, sql }); return s.id === 'overture' ? OVERTURE : FSQ; } });
+  const stac = async (url, opt) => (String(url).includes('stac.overturemaps.org') ? json({ latest: '2026-10-21.0' }) : fetchImpl(url, opt));
+  const feeds = createFeeds({ db: newDb(), fetchImpl: stac, env: {}, bulk, ...fast });
+  assert.deepEqual(feeds.status().sources.filter((s) => s.enabled).map((s) => s.id), ['osm', 'wikidata', 'wikivoyage', 'overture', 'foursquare']);
+  const { city } = await feeds.addCity('dubai');
+  const results = await feeds.ingestCity(city);
+  assert.ok(results.every((r) => r.ok), JSON.stringify(results));
+
+  // Queries are bounded by the city's box, read the newest Overture release, and skip closed Foursquare places.
+  const ov = queries.find((q) => q.source === 'overture').sql;
+  assert.match(ov, /release\/2026-10-21\.0\/theme=places/);
+  assert.match(ov, /bbox\.xmin BETWEEN [\d.]+ AND [\d.]+/);
+  assert.match(queries.find((q) => q.source === 'foursquare').sql, /date_closed IS NULL/);
+
+  const cat = feeds.catalogue();
+  const by = (s) => cat.records.filter((r) => r.supplier === s);
+  assert.deepEqual(by('overture').map((r) => [r.name, r.gers, r.phone]), [['Delmon Hotel', 'gers-delmon', '+97142214711']], 'English name used; Arabic-only and out-of-city places dropped');
+  assert.deepEqual(by('foursquare').map((r) => [r.name, r.url]), [['Delmon Hotel', 'http://delmon.example']], 'vacation rentals are not hotels; bare domains become links');
+  assert.deepEqual(cat.tourRecords.filter((t) => ['overture', 'foursquare'].includes(t.supplier)).map((t) => t.title), ['Dubai Museum', 'Dubai Museum']);
+
+  // Five independent sources describe Delmon Hotel; the engine still makes one hotel of it.
+  const recs = prepare(cat.records);
+  const groups = cluster(recs, trainEM(recs, block(recs), 1), 0.5, {});
+  const g = groups.find((ids) => ids.some((i) => recs[i].name === 'Delmon Hotel'));
+  assert.deepEqual([...new Set(g.map((i) => recs[i].supplier))].sort(), ['foursquare', 'osm', 'overture', 'wikidata', 'wikivoyage']);
+});

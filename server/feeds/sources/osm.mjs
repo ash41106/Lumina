@@ -41,6 +41,12 @@ function elements(city, http) {
 const isKind = (re) => { const rx = new RegExp(`^(${re})$`); return (el) => rx.test(el.tags?.tourism || ''); };
 
 const nameOf = (t) => [t['name:en'], t.int_name, t.name, t.official_name].find(hasLatin) || null;
+/**
+ * Every other readable name OpenStreetMap records for the place: former, alternative and official names. Brand and
+ * short names are left out on purpose: "Hilton" as an alias would make every Hilton nearby look like a partial match.
+ */
+const ALIAS_TAGS = ['old_name:en', 'old_name', 'alt_name:en', 'alt_name', 'official_name:en', 'official_name', 'int_name', 'name:en', 'name'];
+const aliasesOf = (t, name) => [...new Set(ALIAS_TAGS.flatMap((k) => String(t[k] || '').split(';')).map((x) => x.trim()))].filter((x) => x && x !== name && hasLatin(x)).slice(0, 5);
 
 const AMENITY_TAGS = [
   [(t) => /^(wlan|yes|wifi)$/.test(t.internet_access || ''), 'WiFi'],
@@ -66,7 +72,7 @@ function base(el) {
   const address = [street || t['addr:full'] || t['addr:place'], t['addr:suburb'], t['addr:postcode']].filter(Boolean).join(', ') || null;
   const images = [commonsImage(t.wikimedia_commons), commonsImage(t.image)].filter(Boolean);
   return {
-    sourceId: `${el.type}/${el.id}`, name, lat, lng, address,
+    sourceId: `${el.type}/${el.id}`, name, aliases: aliasesOf(t, name), lat, lng, address,
     phone: firstPhone(t.phone || t['contact:phone'] || t['contact:mobile']),
     url: httpUrl(t.website || t['contact:website'] || t.url),
     images: [...new Set(images)], description: clip(t['description:en'] || t.description, 600),
