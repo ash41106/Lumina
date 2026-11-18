@@ -62,11 +62,10 @@ export function prepare(records) {
   const vocab = new Map(), words = [], df = [];
   const idOf = (t) => { let id = vocab.get(t); if (id === undefined) { id = words.length; vocab.set(t, id); words.push(t); df.push(0); } return id; };
   const hostN = new Map();
+  const coreOf = (toks) => { const core = toks.filter((t) => !TYPE_WORDS.has(t)); return (core.length ? core : toks).slice(0, 24); };
   for (const r of records) {
     const toks = hotelTokens(r.name, r.city).map(asType);
-    let core = toks.filter((t) => !TYPE_WORDS.has(t));
-    if (!core.length) core = toks;
-    r._core = core.slice(0, 24);
+    r._core = coreOf(toks);
     r._type = new Set(toks.filter((t) => TYPE_WORDS.has(t) && !GENERIC.has(t)).map((t) => TYPE_FORM[t] || t));
     r._apart = propertyKind(r.name).apart;
     r._decorated = cleanHotelName(r.name) !== r.name;
@@ -80,7 +79,22 @@ export function prepare(records) {
     if (r._url) hostN.set(r._url.host, (hostN.get(r._url.host) || 0) + 1);
     r._la = r.lat * RAD; r._lo = r.lng * RAD; r._cos = Math.cos(r._la);
     r._tid = Int32Array.from(r._core, idOf);
-    for (const id of new Set(r._tid)) df[id]++;
+    // Other names the same source gives this place (a former name, an English or official form). Each is compared
+    // like the main name, and the closest pair of names counts: "Swissôtel Nai Lert Park" with old_name on one side
+    // still meets the same hotel listed under that old name on the other.
+    const seen = new Set([r._core.join(' ')]), alts = [];
+    for (const n of Array.isArray(r.aliases) ? r.aliases.slice(0, 6) : []) {
+      if (typeof n !== 'string') continue;
+      const core = coreOf(hotelTokens(n, r.city).map(asType));
+      const key = core.join(' ');
+      if (!core.length || seen.has(key)) continue;
+      seen.add(key);
+      alts.push({ _core: core, _tid: Int32Array.from(core, idOf) });
+    }
+    r._alts = alts.length ? alts.slice(0, 4) : null;
+    const ids = new Set(r._tid);
+    if (r._alts) for (const v of r._alts) for (const id of v._tid) ids.add(id);
+    for (const id of ids) df[id]++;
   }
   // How unusual each name word is. "Ibis" or "Raffles" says far more about identity than "Park" or "Grand":
   // words found in 1% of all names or more are too common to tell two hotels apart on their own.
@@ -90,24 +104,29 @@ export function prepare(records) {
   const rareMax = new Set(records.map((r) => r.supplier)).size + 1;
   const len = words.map((w) => w.length), first = words.map((w) => w.charCodeAt(0)), numeric = words.map((w) => /\d/.test(w));
   const lex = { words, len, first, numeric, jw: new Map(), V: words.length };
-  for (const r of records) {
-    r._lex = lex;
+  /** Everything nameLevel reads about one name, written onto `v` (the record itself, or one of its aliases). */
+  const nameFeatures = (v) => {
+    v._lex = lex;
     // Bit k of _solid: token k is a real word or a number (not a stray "al" or "v"). Bit k of _distinct: it is also
     // not a common word, so on its own it can tell two hotels apart.
     let solid = 0, mask = 0;
-    r._tid.forEach((id, k) => { if (len[id] > 2 || numeric[id]) { solid |= 1 << k; if (!common[id]) mask |= 1 << k; } });
-    r._solid = solid; r._distinct = mask;
-    r._specific = bits(mask) >= 2 || r._tid.some((id, k) => (mask >> k) & 1 && df[id] <= rareMax);
+    v._tid.forEach((id, k) => { if (len[id] > 2 || numeric[id]) { solid |= 1 << k; if (!common[id]) mask |= 1 << k; } });
+    v._solid = solid; v._distinct = mask;
+    v._specific = bits(mask) >= 2 || v._tid.some((id, k) => (mask >> k) & 1 && df[id] <= rareMax);
     // "Trans World" in one feed is "Transworld" in another; "JA Beach" is "Jebel Ali Beach".
     const joins = [], acr = [];
-    for (let k = 0; k + 1 < r._core.length; k++) { const id = vocab.get(r._core[k] + r._core[k + 1]); if (id !== undefined) joins.push(k, id); }
-    for (let k = 0; k < r._core.length; k++) for (let n = 2; n <= 4 && k + n <= r._core.length; n++) {
-      const part = r._core.slice(k, k + n);
+    for (let k = 0; k + 1 < v._core.length; k++) { const id = vocab.get(v._core[k] + v._core[k + 1]); if (id !== undefined) joins.push(k, id); }
+    for (let k = 0; k < v._core.length; k++) for (let n = 2; n <= 4 && k + n <= v._core.length; n++) {
+      const part = v._core.slice(k, k + n);
       if (part.some((t) => /\d/.test(t))) break;
       const id = vocab.get(part.map((t) => t[0]).join(''));
       if (id !== undefined && !common[id]) acr.push(k, n, id);
     }
-    r._joins = joins; r._acr = acr;
+    v._joins = joins; v._acr = acr;
+  };
+  for (const r of records) {
+    nameFeatures(r);
+    if (r._alts) for (const v of r._alts) nameFeatures(v);
     // A bare home page shared by many listings is a chain or a booking site, not this hotel's own page.
     r._urlOwn = r._url ? r._url.key !== r._url.host || hostN.get(r._url.host) <= 2 : false;
   }
@@ -169,6 +188,18 @@ function nameLevel(a, b) {
   return (a._solid & restA) && (b._solid & restB) ? 6 : 5;
 }
 
+/** The closest pair among both listings' names and aliases. */
+function bestNameLevel(a, b) {
+  let best = nameLevel(a, b);
+  if (best === 0 || (!a._alts && !b._alts)) return best;
+  for (const x of a._alts ? [a, ...a._alts] : [a]) for (const y of b._alts ? [b, ...b._alts] : [b]) {
+    if (x === a && y === b) continue;
+    const l = nameLevel(x, y);
+    if (l < best) { best = l; if (best === 0) return 0; }
+  }
+  return best;
+}
+
 function addrLevel(a, b) {
   const x = a._addrTri, y = b._addrTri;
   if (!x || !y) return NONE;
@@ -195,7 +226,7 @@ function levelCode(a, b) {
   const union = a._type.size + b._type.size - inter;
   const type = union === 0 || inter === union ? 0 : inter > 0 ? 1 : 2;
   const kind = a._apart ? (b._apart ? 0 : 1) : b._apart ? 1 : NONE;
-  const name = nameLevel(a, b);
+  const name = bestNameLevel(a, b);
   let geo = dist < 75 ? 0 : dist < 250 ? 1 : dist < 800 ? 2 : dist < 3000 ? 3 : 4;
   // Resorts and large complexes are mapped at different gates by different sources. When two listings carry the same
   // distinctive name, a few hundred metres between them is not counted as evidence against.
@@ -258,7 +289,9 @@ export function block(records) {
   const push = (map, k, i) => { const b = map.get(k); if (b) b.push(i); else map.set(k, [i]); };
   records.forEach((r, i) => {
     push(grid, `${cell(r.lat)}:${cell(r.lng)}`, i);
-    for (const t of r._core) if (t.length >= 3) push(tok, `${r.city}|${t.slice(0, 4)}`, i);
+    const starts = new Set();
+    for (const v of r._alts ? [r, ...r._alts] : [r]) for (const t of v._core) if (t.length >= 3) starts.add(t.slice(0, 4));
+    for (const t of starts) push(tok, `${r.city}|${t}`, i);
     if (r._phone) push(exact, `p${r._phone}`, i);
     if (r._url && r._urlOwn) push(exact, `u${r._url.key}`, i);
   });
@@ -510,8 +543,16 @@ export function goldenRecord(records, ids, reliability) {
     s += (reliability[a.supplier] || 0) * 0.3 + (a.name === a.name.toUpperCase() ? -0.4 : 0) + (/\b(htl|rst|ste)\b/i.test(a.name) ? -0.3 : 0) + (a._decorated ? -0.35 : 0);
     if (s > bestS) { bestS = s; best = a; }
   }
-  const med = (arr) => { const s = [...arr].sort((x, y) => x - y); return s[Math.floor(s.length / 2)]; };
-  const mode = (arr) => { const c = {}; arr.forEach((x) => (c[x] = (c[x] || 0) + 1)); return Object.entries(c).sort((a, b) => b[1] - a[1])[0]?.[0]; };
+  // Location: the member pin closest to all the others. Big catalogues put some hotels kilometres off (a resort
+  // pinned at its sales office); when sources disagree by more than a kilometre the record says so.
+  const dist = (a, b) => Math.hypot((a.lat - b.lat) * 111320, (a.lng - b.lng) * 111320 * Math.cos((a.lat * Math.PI) / 180));
+  let pin = recs[0], pinS = Infinity, spread = 0;
+  for (const a of recs) {
+    let s = 0;
+    for (const b of recs) { const d = dist(a, b); s += d; if (d > spread) spread = d; }
+    if (s < pinS) { pinS = s; pin = a; }
+  }
+  const mode =(arr) => { const c = {}; arr.forEach((x) => (c[x] = (c[x] || 0) + 1)); return Object.entries(c).sort((a, b) => b[1] - a[1])[0]?.[0]; };
   const stars = mode(recs.map((r) => r.stars).filter(Boolean));
   const amen = {};
   recs.forEach((r) => r.amenities.forEach((a) => (amen[a] = (amen[a] || 0) + 1)));
@@ -542,7 +583,8 @@ export function goldenRecord(records, ids, reliability) {
   return {
     name: title,
     city: best.city,
-    lat: med(recs.map((r) => r.lat)), lng: med(recs.map((r) => r.lng)),
+    lat: pin.lat, lng: pin.lng,
+    locationConflict: spread > 1000 ? { km: Math.round(spread / 100) / 10 } : null,
     address: addrFrom?.address || '—',
     phone: phoneFrom?.phone || null, url: urlFrom?.url || null, priceNote: noteFrom?.priceNote || null,
     // Which supplier each merged field was taken from, so every value on the golden record can be traced.

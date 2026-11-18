@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { generateWorld, CITIES } from '../src/engine/generator.js';
-import { prepare, block, trainEM, cluster, evaluate } from '../src/engine/hotelMatcher.js';
+import { prepare, block, trainEM, cluster, evaluate, compare } from '../src/engine/hotelMatcher.js';
 import { parseRoom, roomKey } from '../src/engine/rooms.js';
 import { parseTour, sigOf, rankExperiences, TOUR_PERSONAS } from '../src/engine/tours.js';
 import { flagPrices } from '../src/engine/anomaly.js';
@@ -123,6 +123,18 @@ test('mapping export: every listing once, stable entity IDs, reviewer decisions 
   assert.ok(rows.every((r) => r.decided_by === 'unmatched' ? r.confidence === null : r.confidence >= 0 && r.confidence <= 1));
   const rooms = roomMapping(resolved);
   assert.ok(rooms.length > 0 && rooms.every((r) => r.master_room && r.supplier_room_name));
+  // OpenTravel codes: every recognised bed and board gets its code, nothing else does.
+  const OTA_BED_OK = { Double: 1, King: 3, Queen: 5, Twin: 8, Single: 9 }, OTA_MPT_OK = { AI: 1, BB: 3, FB: 10, HB: 12, RO: 14 };
+  assert.ok(rooms.every((r) => r.ota_bed_code === (OTA_BED_OK[r.bed] ?? null)), 'bed codes follow the OTA BED list');
+  assert.ok(rooms.every((r) => r.ota_meal_plan_code === (OTA_MPT_OK[r.board] ?? null)), 'meal plan codes follow the OTA MPT list');
+  assert.ok(rooms.some((r) => r.ota_bed_code === 3) && rooms.some((r) => r.ota_meal_plan_code === 14));
+  // GERS: a hotel group carries the ID of its most confident Overture listing; groups without one carry none.
+  const g = resolved.entities.find((e) => e.ids.length > 1);
+  run.records[g.ids[0]].gers = 'gers-low'; run.records[g.ids[0]].confidence = 0.6;
+  run.records[g.ids[1]].gers = 'gers-high'; run.records[g.ids[1]].confidence = 0.9;
+  const withGers = hotelMapping(run, resolved, overrides);
+  assert.ok(withGers.filter((r) => r.entity_id === g.id).every((r) => r.gers_id === 'gers-high'));
+  assert.ok(withGers.filter((r) => r.entity_id !== g.id).every((r) => r.gers_id === null));
   const csv = toCsv([{ a: 'x, "y"', b: 'line\nbreak', c: null }]);
   assert.equal(csv, 'a,b,c\r\n"x, ""y""","line\nbreak",\r\n');
 });
@@ -328,4 +340,55 @@ test('experience ranking: one card per attraction, traveller type changes the re
     const total = (list) => list.reduce((s, x) => s + x.pick.variant.value, 0);
     assert.ok(total(premium) >= total(budget), 'premium travellers are shown fuller packages');
   }
+});
+
+test('aliases: a renamed hotel meets its old name, and an alias never makes two different hotels look alike', () => {
+  const rec = (id, name, aliases, lat = 13.7466, lng = 100.5444, supplier = id[0]) => ({ id, supplier, city: 'Bangkok', name, aliases, lat, lng, address: null, phone: null, url: null, stars: null, images: [], offers: [] });
+  const [osmNew, wdOld, other, plain] = prepare([
+    rec('o1', 'Mövenpick BDMS Wellness Resort Bangkok', ['Swissôtel Nai Lert Park']),
+    rec('w1', 'Swissotel Nai Lert Park', null, 13.7468, 100.5446),
+    rec('x1', 'Centara Grand at CentralWorld', ['Centara Grand'], 13.7467, 100.5445),
+    rec('p1', 'Mövenpick BDMS Wellness Resort Bangkok', null, 13.7466, 100.5444, 'q'),
+  ]);
+  assert.ok(compare(osmNew, wdOld).lv.name <= 2, 'the old name on one side matches the other side');
+  assert.equal(compare(plain, wdOld).lv.name, 6, 'without the alias the names are different');
+  assert.equal(compare(osmNew, other).lv.name, 6, 'aliases do not create a match between different hotels');
+  const pairs = [...block([osmNew, wdOld, other, plain])].map(([i, j]) => `${i}-${j}`);
+  assert.ok(pairs.includes('0-1'), 'alias words are used to find candidate pairs');
+});
+
+test('gbdt scorer: a LightGBM LambdaMART model scores rows in JavaScript exactly as LightGBM does, missing values included', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { gbdtScorer } = await import('../src/engine/gbdt.js');
+  // Model and Python scores from tools/ltr/train_expedia.py on a FAKE Expedia-format file (--trees 25 --leaves 8 --parity 150).
+  const p = JSON.parse(readFileSync(new URL('./fixtures/gbdt-parity.json', import.meta.url), 'utf8'));
+  const m = gbdtScorer(p.model);
+  assert.deepEqual(m.features, p.features);
+  assert.ok(p.rows.some((r) => r.includes(null)), 'the fixture exercises missing values');
+  p.rows.forEach((row, k) => assert.ok(Math.abs(m.score(row) - p.scores[k]) < 1e-9, `row ${k}: ${m.score(row)} vs ${p.scores[k]}`));
+  assert.throws(() => gbdtScorer({}), /not a LightGBM/);
+});
+
+test('llm review: one structured request per pair, refusals and bad output are errors, scoring counts only decided pairs', async () => {
+  const { judge, score, pairPrompt } = await import('../tools/llm-review.mjs');
+  const sent = [];
+  const reply = (body) => ({ create: async (req) => { sent.push(req); return body; } });
+  const A = { supplier: 'osm', city: 'Bangkok', name: 'Mövenpick BDMS', aliases: ['Swissôtel Nai Lert Park'], address: '2 Wireless Rd', phone: '+66 2 253 0123', url: null, lat: 13.7466, lng: 100.5444 };
+  const B = { supplier: 'wikidata', city: 'Bangkok', name: 'Swissotel Nai Lert Park', lat: 13.7468, lng: 100.5446 };
+  const ok = { beta: { messages: reply({ stop_reason: 'end_turn', content: [{ type: 'text', text: '{"verdict":"same","reason":"Former name and same pin."}' }], usage: { input_tokens: 400, output_tokens: 30 } }) } };
+  const r = await judge(ok, A, B, 0.41);
+  assert.equal(r.verdict, 'same');
+  const req = sent[0];
+  assert.equal(req.model, 'claude-opus-5-5');
+  assert.equal(req.output_config.format.type, 'json_schema');
+  assert.deepEqual(req.output_config.format.schema.properties.verdict.enum, ['same', 'different', 'unsure']);
+  assert.equal(req.fallbacks, 'default');
+  assert.ok(req.betas.includes('server-side-fallback-2026-07-01'));
+  assert.match(pairPrompt(A, B, 0.41), /other names: Swissôtel Nai Lert Park[\s\S]*Distance between their map pins: \d+ m[\s\S]*41%/);
+  const refused = { beta: { messages: reply({ stop_reason: 'refusal', content: [], usage: {} }) } };
+  assert.equal((await judge(refused, A, B, 0.5)).error, 'refused');
+  const junk = { beta: { messages: reply({ stop_reason: 'end_turn', content: [{ type: 'text', text: 'maybe' }], usage: {} }) } };
+  assert.equal((await judge(junk, A, B, 0.5)).error, 'unparseable');
+  const s = score([{ verdict: 'same', truth: true }, { verdict: 'same', truth: false }, { verdict: 'different', truth: true }, { verdict: 'unsure', truth: true }, { error: 'refused', verdict: null, truth: false }]);
+  assert.deepEqual([s.decided, s.unsure, s.errors, s.precision, s.recall], [3, 1, 1, 0.5, 0.5]);
 });
