@@ -77,6 +77,7 @@ function base(el) {
     url: httpUrl(t.website || t['contact:website'] || t.url),
     images: [...new Set(images)], description: clip(t['description:en'] || t.description, 600),
     _truth: /^Q\d+$/.test(t.wikidata || '') ? t.wikidata : null,
+    wiki: /^en:/.test(t.wikipedia || '') ? t.wikipedia.slice(3).trim() : null,
     t,
   };
 }

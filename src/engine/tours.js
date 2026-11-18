@@ -378,3 +378,48 @@ export function rankExperiences(attractions, city, reliability, w) {
     return { attraction: a, pick: options[0], from: Math.min(...variants.map((v) => v.min)), options: options.length, s: options[0].s };
   }).sort((x, y) => y.s - x.s);
 }
+
+// ------------------------------------------------------------ live listing-page ranking (real signals only)
+/**
+ * Signals for ranking attractions on a listing page when no bookings exist yet. Every one is read from the
+ * listings themselves; nothing is simulated:
+ *   notability    how many Wikipedia language editions cover the place (Wikidata sitelinks)
+ *   confirmation  how many independent sources list it
+ *   guide         a travel guide (Wikivoyage) recommends it
+ *   photo         at least one photo is available
+ *   info          opening hours, price or a description are known
+ */
+export const LIVE_SIGNALS = [
+  { key: 'notability', label: 'Covered by many Wikipedias', weight: 0.4 },
+  { key: 'confirmation', label: 'Listed by several sources', weight: 0.25 },
+  { key: 'guide', label: 'Recommended by a travel guide', weight: 0.15 },
+  { key: 'photo', label: 'Has a photo', weight: 0.1 },
+  { key: 'info', label: 'Hours, price or description known', weight: 0.1 },
+];
+
+export function liveSignals(a, maxSitelinks = 1, maxSources = 1) {
+  const rs = a.members.map((x) => x.r);
+  const sl = Math.max(0, ...rs.map((r) => Number(r.sitelinks) || 0));
+  const sources = new Set(rs.map((r) => r.supplier)).size;
+  const infoParts = [rs.some((r) => r.hours), rs.some((r) => r.priceNote || r.price != null), rs.some((r) => (r.description || '').length > 60)];
+  return {
+    notability: maxSitelinks > 0 ? Math.log1p(sl) / Math.log1p(maxSitelinks) : 0,
+    confirmation: maxSources > 1 ? (sources - 1) / (maxSources - 1) : 0,
+    guide: rs.some((r) => r.supplier === 'wikivoyage') ? 1 : 0,
+    photo: rs.some((r) => r.images?.length) ? 1 : 0,
+    info: infoParts.filter(Boolean).length / infoParts.length,
+    _sitelinks: sl, _sources: sources,
+  };
+}
+
+/** Attractions of one city in listing-page order, each with its signals and the share each one adds. */
+export function rankAttractionsLive(attractions, city, weights = Object.fromEntries(LIVE_SIGNALS.map((s) => [s.key, s.weight]))) {
+  const inCity = attractions.filter((a) => a.city === city);
+  const maxSl = Math.max(1, ...inCity.flatMap((a) => a.members.map((x) => Number(x.r.sitelinks) || 0)));
+  const maxSrc = Math.max(1, ...inCity.map((a) => new Set(a.members.map((x) => x.r.supplier)).size));
+  return inCity.map((a) => {
+    const f = liveSignals(a, maxSl, maxSrc);
+    const parts = LIVE_SIGNALS.map((s) => ({ key: s.key, label: s.label, value: f[s.key], adds: (weights[s.key] || 0) * f[s.key] }));
+    return { attraction: a, signals: f, parts, s: parts.reduce((t, p) => t + p.adds, 0) };
+  }).sort((x, y) => y.s - x.s || y.attraction.members.length - x.attraction.members.length);
+}

@@ -3,7 +3,7 @@ import { motion } from 'framer-motion';
 import { Bus, Utensils, Zap, UserRound, Clock, Award, Star, Crown, ListOrdered } from 'lucide-react';
 import { Card, SupplierChip, fmt, pct } from '../components/ui';
 import { CITIES } from '../engine/generator';
-import { rankExperiences, TOUR_PERSONAS } from '../engine/tours';
+import { rankExperiences, rankAttractionsLive, TOUR_PERSONAS } from '../engine/tours';
 
 const Cancel = ({ v }) => v.cancellation === 'unknown' ? null : <span className={`chip ${v.cancellation === 'free' ? 'green' : ''}`}>{v.cancellation === 'free' ? 'Free cancellation' : 'Non-refundable'}</span>;
 
@@ -29,14 +29,16 @@ function Inclusions({ inc }) {
 
 function LiveAttractions({ atts }) {
   const merged = atts.filter((a) => a.suppliers > 1).length;
+  // Listing-page order from real signals only (Wikipedia coverage, independent sources, guide picks, photo, info).
+  const ranked = useMemo(() => (atts.length ? rankAttractionsLive(atts, atts[0].city) : []), [atts]);
   return (
     <>
       <Card>
         <h3>Attractions matched across sources</h3>
-        <p className="sub" style={{ marginBottom: 0, lineHeight: 1.65 }}>{fmt(atts.reduce((a, x) => a + x.members.length, 0))} live listings became {fmt(atts.length)} attractions; {fmt(merged)} are confirmed by two or more sources. These sources publish places, not bookable packages, so there are no prices or inclusions to compare yet. Package comparison and ranking switch on when an activities supplier is connected on the Data Sources page.</p>
+        <p className="sub" style={{ marginBottom: 0, lineHeight: 1.65 }}>{fmt(atts.reduce((a, x) => a + x.members.length, 0))} live listings became {fmt(atts.length)} attractions; {fmt(merged)} are confirmed by two or more sources. They are ranked for a listing page by real signals only: how many Wikipedia editions cover the place, how many independent sources list it, whether a travel guide recommends it, and whether a photo, hours or price are known. These sources publish places, not bookable packages; package comparison by price and inclusions switches on when an activities supplier is connected on the Data Sources page.</p>
       </Card>
       <div className="grid g3" data-testid="live-attractions">
-        {atts.slice(0, 60).map((a, i) => {
+        {ranked.slice(0, 60).map(({ attraction: a, parts, signals }, i) => {
           const img = a.members.map((x) => x.r.images?.[0]).find(Boolean);
           const desc = a.members.map((x) => x.r.description).sort((x, y) => y.length - x.length)[0];
           const hours = a.members.map((x) => x.r.hours).find(Boolean);
@@ -49,11 +51,16 @@ function LiveAttractions({ atts }) {
               {desc && <p className="small" style={{ lineHeight: 1.55, color: 'var(--ink2)', margin: '0 0 6px' }}>{desc.length > 220 ? `${desc.slice(0, 220)}…` : desc}</p>}
               {(hours || note) && <div className="small dim">{[hours && `Open: ${hours}`, note && `Guide price: ${note}`].filter(Boolean).join(' · ')}</div>}
               {a.members.length > 1 && <div className="small dim" style={{ marginTop: 6 }}>Listed as: {[...new Set(a.members.map((x) => x.r.title))].slice(0, 4).join(' · ')}</div>}
+              <details className="small" style={{ marginTop: 8 }} data-testid="attraction-why">
+                <summary className="dim" style={{ cursor: 'pointer' }}>#{i + 1} · why this position</summary>
+                {parts.filter((p) => p.adds > 0).map((p) => <div key={p.key} className="row between"><span>{p.label}</span><b className="mono">+{p.adds.toFixed(2)}</b></div>)}
+                <div className="dim" style={{ marginTop: 4 }}>{signals._sitelinks} Wikipedia editions · {signals._sources} source{signals._sources > 1 ? 's' : ''}</div>
+              </details>
             </Card>
           );
         })}
       </div>
-      {atts.length > 60 && <div className="small dim">Showing the 60 attractions with the most listings, of {fmt(atts.length)}.</div>}
+      {atts.length > 60 && <div className="small dim">Showing the top 60 of {fmt(atts.length)} attractions.</div>}
     </>
   );
 }

@@ -10,10 +10,11 @@ const SIGHTS = [
 ].map((q) => `wd:${q}`);
 
 function sparql(city, classes, { deep, minSitelinks = 0 }) {
-  return `SELECT ?h ?hLabel ?hDescription ?c ?img ?web ?addr ?phone WHERE {
+  return `SELECT ?h ?hLabel ?hDescription ?c ?img ?web ?addr ?phone ?sl ?wiki WHERE {
   SERVICE wikibase:around { ?h wdt:P625 ?c . bd:serviceParam wikibase:center "Point(${city.lng} ${city.lat})"^^geo:wktLiteral . bd:serviceParam wikibase:radius "${Math.round(city.radiusKm)}" . }
   VALUES ?cls { ${classes.join(' ')} } ?h ${deep ? 'wdt:P31/wdt:P279*' : 'wdt:P31'} ?cls .
-  ${minSitelinks ? `?h wikibase:sitelinks ?sl . FILTER(?sl >= ${minSitelinks})` : ''}
+  ?h wikibase:sitelinks ?sl . ${minSitelinks ? `FILTER(?sl >= ${minSitelinks})` : ''}
+  OPTIONAL { ?art schema:about ?h ; schema:isPartOf <https://en.wikipedia.org/> ; schema:name ?wiki }
   OPTIONAL { ?h wdt:P18 ?img } OPTIONAL { ?h wdt:P856 ?web } OPTIONAL { ?h wdt:P6375 ?addr } OPTIONAL { ?h wdt:P1329 ?phone }
   SERVICE wikibase:label { bd:serviceParam wikibase:language "en" }
 } LIMIT 4000`;
@@ -36,6 +37,10 @@ async function run(city, classes, http, opts) {
     it.phone ||= firstPhone(b.phone?.value);
     it.url ||= httpUrl(b.web?.value);
     it.description ||= clip(b.hDescription?.value, 600);
+    // How many Wikipedia editions cover the place (a notability signal) and its English article (used only to
+    // evaluate rankings against page views, never to rank).
+    it.sitelinks = Math.max(it.sitelinks || 0, Number(b.sl?.value) || 0);
+    it.wiki ||= b.wiki?.value || null;
     const img = commonsImage(b.img?.value);
     if (img && !it.images.includes(img)) it.images.push(img);
   }

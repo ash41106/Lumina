@@ -70,6 +70,7 @@ function listing(tpl, pageTitle, n) {
     // "alt" holds other names the place goes by ("formerly the Swissôtel", a local-language name).
     aliases: aliasList(plain(a.alt)).filter((x) => x !== name),
     _truth: /^Q\d+$/.test(a.wikidata || '') ? a.wikidata : null,
+    wiki: plain(a.wikipedia) || null,
   };
 }
 

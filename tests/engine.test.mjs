@@ -392,3 +392,21 @@ test('llm review: one structured request per pair, refusals and bad output are e
   const s = score([{ verdict: 'same', truth: true }, { verdict: 'same', truth: false }, { verdict: 'different', truth: true }, { verdict: 'unsure', truth: true }, { error: 'refused', verdict: null, truth: false }]);
   assert.deepEqual([s.decided, s.unsure, s.errors, s.precision, s.recall], [3, 1, 1, 0.5, 0.5]);
 });
+
+test('live attraction ranking: real signals only, a famous place confirmed by several sources beats an obscure single listing, and NDCG is right', async () => {
+  const { rankAttractionsLive } = await import('../src/engine/tours.js');
+  const { ndcgAt, window12 } = await import('../tools/attraction-rank-eval.mjs');
+  const m = (supplier, extra = {}) => ({ r: { supplier, images: [], description: '', ...extra } });
+  const atts = [
+    { id: 'a', city: 'X', members: [m('osm'), m('foursquare')] },
+    { id: 'b', city: 'X', members: [m('wikidata', { sitelinks: 80, images: ['p'] }), m('wikivoyage', { hours: '9-5' }), m('osm'), m('overture')] },
+    { id: 'c', city: 'X', members: [m('wikidata', { sitelinks: 5 })] },
+    { id: 'z', city: 'Y', members: [m('osm')] },
+  ];
+  const r = rankAttractionsLive(atts, 'X');
+  assert.deepEqual(r.map((x) => x.attraction.id), ['b', 'c', 'a'], 'coverage in 5 Wikipedias outweighs two bare map pins');
+  assert.ok(Math.abs(r[0].s - r[0].parts.reduce((s, p) => s + p.adds, 0)) < 1e-12, 'the explanation adds up to the score');
+  assert.equal(ndcgAt([3, 2, 1], 3), 1);
+  assert.ok(ndcgAt([1, 2, 3], 3) < 1);
+  assert.deepEqual(window12(new Date(Date.UTC(2026, 10, 18))), ['2025110100', '2026103100']);
+});
