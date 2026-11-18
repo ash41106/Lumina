@@ -59,6 +59,20 @@ const asType = (t) => {
   return t;
 };
 
+// The operator, brand collection or a certificate that suppliers append to a hotel's own name: "Knightsbridge Hotel,
+// Firmdale Hotels", "The Pelham London - Starhotels Collezione", "Amoy by Far East Hospitality", "(SG Clean Certified)".
+// The name without it is compared as one more name of the listing. A place ("ibis Paris - Gare du Nord") is never cut.
+const OPERATOR = /\b(?:hotels?(?: (?:&|and) resorts?)?|resorts?|collection|collezione|hospitality|group|preferred|autograph|curio|tapestry|tribute portfolio|luxury|mgallery|handwritten|design hotels|leading hotels|relais|chateaux|châteaux|clean|certified|managed|serviced apartments?)\b/i;
+export function withoutOperator(name) {
+  const s = String(name || '').trim();
+  const out = [];
+  const paren = s.match(/^(.{4,}?)\s*\(([^)]*)\)\s*$/);
+  if (paren && OPERATOR.test(paren[2])) out.push(paren[1]);
+  const cut = s.match(/^(.{4,}?)(?:\s*,\s*|\s+[-–—|]\s+|\s+by\s+)(.+)$/i);
+  if (cut && OPERATOR.test(cut[2])) out.push(cut[1]);
+  return out.filter((x) => x.trim().length >= 4);
+}
+
 export function prepare(records) {
   const vocab = new Map(), words = [], df = [];
   const idOf = (t) => { let id = vocab.get(t); if (id === undefined) { id = words.length; vocab.set(t, id); words.push(t); df.push(0); } return id; };
@@ -84,7 +98,7 @@ export function prepare(records) {
     // like the main name, and the closest pair of names counts: "Swissôtel Nai Lert Park" with old_name on one side
     // still meets the same hotel listed under that old name on the other.
     const seen = new Set([r._core.join(' ')]), alts = [];
-    for (const n of Array.isArray(r.aliases) ? r.aliases.slice(0, 6) : []) {
+    for (const n of [...(Array.isArray(r.aliases) ? r.aliases.slice(0, 6) : []), ...withoutOperator(r.name)]) {
       if (typeof n !== 'string') continue;
       const core = coreOf(hotelTokens(n, r.city).map(asType));
       const key = core.join(' ');
@@ -131,8 +145,14 @@ export function prepare(records) {
     // A bare home page shared by many listings is a chain or a booking site, not this hotel's own page.
     r._urlOwn = r._url ? r._url.key !== r._url.host || hostN.get(r._url.host) <= 2 : false;
   }
+  // A phone number that several listings with different names give is a central reservations line (OYO's call
+  // centre, a chain's booking desk), not this hotel's own number, so it is not evidence that they are one hotel.
+  const namesByPhone = new Map();
+  for (const r of records) if (r._phone) { if (!namesByPhone.has(r._phone)) namesByPhone.set(r._phone, new Set()); namesByPhone.get(r._phone).add(r._core.join(' ')); }
+  for (const r of records) if (r._phone && namesByPhone.get(r._phone).size >= CENTRAL_PHONE_NAMES) { r._phoneShared = r._phone; r._phone = null; }
   return records;
 }
+const CENTRAL_PHONE_NAMES = 4;
 
 // ------------------------------------------------------------ comparison
 function fuzzyToken(lex, x, y) {
@@ -414,7 +434,15 @@ export function trainEM(records, pairs, seed, iterations = 25, { updateU = true 
     if (pt.prob > 0.05 && pt.prob < 0.95) uncertain++;
     if (pt.prob >= KEEP_PROB) scored.push(edgeAt(k));
   }
-  const scoreOf = (a, b) => { const k = pairs.indexOf(a, b); return k < 0 ? undefined : pats[patOf[k]].score; };
+  // A pair that blocking never put side by side is scored with the same learned weights when clustering asks,
+  // instead of being assumed different: two listings can both match a third without sharing a blocking key.
+  const scoreLevels = (lv) => {
+    let s = prior;
+    for (let k = 0; k < F; k++) if (lv[k] !== NONE) s += weights[k][lv[k]];
+    if (guardOf(lv)) s = Math.min(s, GUARD_SCORE); else if (lv[NAME] === NAME_DIFFERENT) s = Math.min(s, REVIEW_CAP);
+    return s;
+  };
+  const scoreOf = (a, b) => { const k = pairs.indexOf(a, b); return k < 0 ? scoreLevels(unpack(levelCode(records[a], records[b]))) : pats[patOf[k]].score; };
   const edge = (a, b) => { const k = pairs.indexOf(a, b); return k < 0 ? null : edgeAt(k); };
   return { scored, total: n, hist, uncertain, patterns: pats.length, scoreOf, edge, m, u, lambda, prior, weights, history };
 }
@@ -450,6 +478,13 @@ export function cluster(records, model, threshold, overrides = {}) {
     const [a, b] = key.split('-').map(Number);
     if (a < records.length && b < records.length && find(a) !== find(b)) merge(find(a), find(b));
   }
+  // A listing that shares a phone number or its own web page with a listing more than 1 km away has a pin that
+  // cannot be trusted (one of the two is misplaced). Its "too far apart" evidence against a third listing is
+  // therefore not counted as a reason to keep groups apart; positive evidence still has to carry the merge.
+  const pinDoubt = new Set();
+  const sameId = (a, b) => (a._phone && a._phone === b._phone) || (a._urlOwn && b._urlOwn && a._url?.key === b._url?.key);
+  const far = (a, b) => records[a].lat != null && records[b].lat != null && haversine(records[a].lat, records[a].lng, records[b].lat, records[b].lng) > 1000;
+  for (const e of scored) if (e.prob >= 0.99 && sameId(records[e.i], records[e.j]) && far(e.i, e.j)) { pinDoubt.add(e.i); pinDoubt.add(e.j); }
   const candidates = scored.filter((e) => e.prob >= threshold && !ovOf(e.i, e.j)).sort((x, y) => y.score - x.score);
   for (const e of candidates) {
     const ra = find(e.i), rb = find(e.j);
@@ -460,7 +495,12 @@ export function cluster(records, model, threshold, overrides = {}) {
         const ov = ovOf(a, b);
         if (ov === 'no') { blocked = true; break outer; }
         if (ov === 'yes') sum += CLAMP;
-        else { const s = scoreOf(a, b); sum += s === undefined ? UNSEEN : Math.max(-CLAMP, Math.min(CLAMP, s)); }
+        else {
+          let s = scoreOf(a, b);
+          s = s === undefined ? UNSEEN : Math.max(-CLAMP, Math.min(CLAMP, s));
+          if (s < 0 && (pinDoubt.has(a) || pinDoubt.has(b)) && far(a, b)) s = 0;
+          sum += s;
+        }
         n++;
       }
     }

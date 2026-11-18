@@ -121,6 +121,34 @@ function liveHotels(cat) {
     const a = adjusted(d.wrong.filter((x) => idx.has(x.i)), d.missed.filter((x) => idx.has(x.i)), mm);
     console.log(`    ${c.padEnd(16)} P ${f3(mm.precision)} R ${f3(mm.recall)} F1 ${f3(mm.f1)}    P ${f3(a.P)} R ${f3(a.R)} F1 ${f3(a.F1)}`);
   }
+  // The problem statement's case: one hotel listed by different suppliers. Pairs inside a single source are left out,
+  // because Wikidata itself holds many re-listings of one building as separate items (OYO, Collection O, Capital O,
+  // Townhouse...), which would count every correct merge of them as an error.
+  const crossPairs = (counts) => { let s = 0, q = 0; for (const c of counts.values()) { s += c; q += c * c; } return (s * s - q) / 2; };
+  const crossScore = (keep) => {
+    const tally = (keyOf) => { const by = new Map(); records.forEach((r, i) => { if (!r._truth || !keep(i)) return; const k = keyOf(i); if (k == null) return; if (!by.has(k)) by.set(k, new Map()); const m = by.get(k); m.set(r.supplier, (m.get(r.supplier) || 0) + 1); }); let n = 0; for (const m of by.values()) n += crossPairs(m); return n; };
+    const groupOf = new Map(); groups.forEach((g, gi) => g.forEach((i) => groupOf.set(i, gi)));
+    const pred = tally((i) => groupOf.get(i) ?? `solo${i}`), truth = tally((i) => records[i]._truth), tp = tally((i) => `${groupOf.get(i) ?? `solo${i}`}|${records[i]._truth}`);
+    const P = pred ? tp / pred : NaN, R = truth ? tp / truth : NaN;
+    return { P, R, F1: (2 * P * R) / (P + R), pairs: truth, tp, predPairs: pred, truePairs: truth };
+  };
+  const cs = crossScore(() => true);
+  const sameSrcWrong = d.wrong.filter((x) => records[x.i].supplier === records[x.j].supplier).length;
+  const cross = (x) => records[x.i].supplier !== records[x.j].supplier;
+  const csHand = adjusted(d.wrong.filter(cross), d.missed.filter(cross), cs);
+  const unjudgedList = [...d.wrong.map((x) => ({ ...x, kind: 'merged' })), ...d.missed.map((x) => ({ ...x, kind: 'missed' }))].filter((x) => cross(x) && !vOf(x));
+  const unjudged = unjudgedList.length;
+  if (arg('unjudged')) {
+    const r = (i) => ({ id: records[i].id, name: records[i].name, addr: records[i].address || null, phone: records[i].phone || null, url: records[i].url || null, qid: records[i]._truth });
+    writeFileSync(arg('unjudged'), JSON.stringify(unjudgedList.map((x) => ({ kind: x.kind, dist: Math.round(x.dist), city: records[x.i].city, a: r(x.i), b: r(x.j) })), null, 1));
+  }
+  console.log(`  ACROSS SOURCES (pairs from two different sources; ${cs.pairs} such Wikidata pairs)   raw: precision ${f3(cs.P)}   recall ${f3(cs.R)}   F1 ${f3(cs.F1)}`);
+  console.log(`  ACROSS SOURCES, hand-checked   precision ${f3(csHand.P)}   recall ${f3(csHand.R)}   F1 ${f3(csHand.F1)}   (${unjudged} cross-source disagreements have no hand verdict yet and count as Wikidata says)`);
+  console.log(`  ${sameSrcWrong} of the ${d.wrongTotal} disagreeing merges join two listings from the same source (mostly two Wikidata items for one building)`);
+  for (const c of [...new Set(records.map((r) => r.city))].sort()) {
+    const x = crossScore((i) => records[i].city === c);
+    console.log(`    ${c.padEnd(16)} across sources  P ${f3(x.P)} R ${f3(x.R)} F1 ${f3(x.F1)}   (${x.pairs} pairs)`);
+  }
   // What human review buys: a simulated reviewer answers the most uncertain pairs (from Wikidata IDs) in queue order.
   const queue = em.scored.filter((e) => e.prob > 0.05 && e.prob < 0.95 && records[e.i]._truth && records[e.j]._truth)
     .sort((a, b) => Math.abs(a.prob - 0.5) - Math.abs(b.prob - 0.5));

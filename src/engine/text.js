@@ -31,6 +31,8 @@ export function tokenize(str) {
   return str
     .normalize('NFD').replace(/[̀-ͯ]/g, '')
     .toLowerCase().replace(/&/g, ' and ')
+    // Letters that do not decompose: "Sacré Cœur" and "Sacre Coeur" are the same words.
+    .replace(/œ/g, 'oe').replace(/æ/g, 'ae').replace(/ß/g, 'ss').replace(/ø/g, 'o').replace(/ł/g, 'l').replace(/đ/g, 'd')
     .replace(/[^a-z0-9]+/g, ' ').trim().split(/\s+/).filter(Boolean);
 }
 
@@ -145,7 +147,11 @@ export function urlKey(u) {
   if (!u) return null;
   try {
     const x = new URL(u);
-    const host = x.host.toLowerCase().replace(/^(?:www|m)\./, '');
+    // The registrable domain, so "conradhotels3.hilton.com" and "www.hilton.com" are one site; "co.uk"-style
+    // country suffixes keep one more label ("marriott.co.uk").
+    const labels = x.hostname.toLowerCase().replace(/\.$/, '').split('.');
+    const keep = labels.length >= 3 && /^(?:co|com|org|net|gov|ac|edu|or|ne|go)$/.test(labels[labels.length - 2]) && labels[labels.length - 1].length === 2 ? 3 : 2;
+    const host = labels.slice(-keep).join('.');
     const path = decodeURIComponent(x.pathname).toLowerCase().replace(/\/(?:index|home|default)\.\w+$/, '/').replace(/^\/(?:[a-z]{2}(?:[-_][a-z]{2})?)(?=\/|$)/, '').replace(/\/+$/, '');
     return { host, key: host + path };
   } catch { return null; }
