@@ -1,0 +1,9 @@
+# Python tools (not needed to run the app). Install with:
+#   python -m venv tools/.venv
+#   tools/.venv/Scripts/python -m pip install -r tools/requirements.txt      (Windows; bin/python elsewhere)
+splink==4.0.17
+lightgbm==4.7.0
+scikit-learn==1.9.1
+statsmodels==0.15.0
+pandas==3.1.1
+numpy==2.5.5

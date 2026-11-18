@@ -1,5 +1,13 @@
 // One command for every accuracy number Lumina reports:   npm run eval   [-- --dump <folder>]
 //
+// Options (all optional):
+//   --sources=osm,wikidata,wikivoyage   score only listings from these sources (an ablation)
+//   --no-aliases                        ignore the alternative names sources supply
+//   --live-only                         parts 1 and 2 only
+//   --clusters <file.json>              score someone else's hotel grouping ({ "<listing id>": "<cluster id>" })
+//                                       with exactly the same Wikidata and hand-checked rules (used for Splink)
+//   --export-hotels <file.csv>          write the live hotel listings for another tool to group
+//
 //   1. Hotel matching on the LIVE catalogue (server/data/lumina.db), checked against Wikidata IDs that the
 //      matcher never reads. Per city, plus "twins" (same name, same spot, two Wikidata IDs).
 //   2. Attraction matching on the live catalogue, same cross-reference.
@@ -8,7 +16,7 @@
 //
 // Read-only: the live database is copied into memory and never written. If there is no live database,
 // parts 1-2 are skipped and the rest still runs.
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
@@ -27,6 +35,12 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const dumpAt = process.argv.indexOf('--dump');
 const dumpDir = dumpAt > 0 ? process.argv[dumpAt + 1] : null;
 if (dumpDir) mkdirSync(dumpDir, { recursive: true });
+const arg = (name) => { const a = process.argv.find((x) => x.startsWith(`--${name}=`)); if (a) return a.slice(name.length + 3); const k = process.argv.indexOf(`--${name}`); return k > 0 ? process.argv[k + 1] : null; };
+const onlySources = arg('sources')?.split(',').filter(Boolean) ?? null;
+const noAliases = process.argv.includes('--no-aliases');
+const liveOnly = process.argv.includes('--live-only');
+const extFile = arg('clusters');
+const exportFile = arg('export-hotels');
 const f3 = (x) => (x == null || Number.isNaN(x) ? '  -  ' : x.toFixed(3));
 const metres = (A, B) => Math.hypot((A.lat - B.lat) * 111320, (A.lng - B.lng) * 111320 * Math.cos((A.lat * Math.PI) / 180));
 const head = (t) => console.log(`\n=== ${t} ${'='.repeat(Math.max(0, 66 - t.length))}`);
@@ -49,7 +63,10 @@ async function liveCatalogue() {
   }
   src.close();
   const cat = createFeeds({ db: mem }).catalogue();
-  return cat?.records?.length ? cat : null;
+  if (!cat?.records?.length) return null;
+  const keep = (r) => !onlySources || onlySources.includes(r.supplier);
+  const strip = (r) => (noAliases ? { ...r, aliases: undefined } : r);
+  return { ...cat, records: cat.records.filter(keep).map(strip), tourRecords: cat.tourRecords.filter(keep) };
 }
 
 // ---------------------------------------------------------------- 1. hotels, live
@@ -65,7 +82,21 @@ function liveHotels(cat) {
     const m = evaluate(records, cluster(records, em, th, {}));
     console.log(`  threshold ${th.toFixed(2)}   precision ${f3(m.precision)}   recall ${f3(m.recall)}   F1 ${f3(m.f1)}`);
   }
-  const groups = cluster(records, em, 0.8, {});
+  let groups = cluster(records, em, 0.8, {});
+  if (extFile) {
+    // Someone else's grouping, scored by the same rules. Listings it does not mention stay on their own.
+    const assign = JSON.parse(readFileSync(extFile, 'utf8'));
+    const by = new Map();
+    records.forEach((r, i) => { const c = assign[r.id] ?? `solo:${r.id}`; if (!by.has(c)) by.set(c, []); by.get(c).push(i); });
+    groups = [...by.values()];
+    console.log(`  EXTERNAL grouping from ${extFile}: ${groups.length} hotels`);
+  }
+  if (exportFile) {
+    const cell = (v) => { const t = v == null ? '' : String(v); return /[",\r\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
+    const cols = ['unique_id', 'source', 'city', 'name', 'lat', 'lng', 'address', 'phone', 'url', 'stars'];
+    writeFileSync(exportFile, [cols.join(','), ...records.map((r) => [r.id, r.supplier, r.city, r.name, r.lat, r.lng, r.address, r.phone ? r.phone.replace(/\D/g, '').slice(-8) : null, r.url, r.stars].map(cell).join(','))].join('\n'));
+    console.log(`  wrote ${records.length} listings to ${exportFile}`);
+  }
   const m = evaluate(records, groups), d = disagreements(records, groups, 100000);
   console.log(`  at 0.80: ${d.wrongTotal} merged pairs disagree with Wikidata, ${d.missedTotal} Wikidata pairs not merged`);
   // Hand verdicts on those disagreements (tests/fixtures/hotel-adjudication.mjs). "unsure" counts as Wikidata being right.
@@ -107,9 +138,15 @@ function liveHotels(cat) {
     kept += keys.size;
   }
   console.log(`  images: ${links} links -> ${kept} distinct pictures on the merged hotels (${links - kept - dropped} duplicates merged, ${dropped} links that were not pictures dropped)`);
-  let far = 0;
-  for (const g of groups) { let mx = 0; for (let a = 0; a < g.length; a++) for (let b = a + 1; b < g.length; b++) mx = Math.max(mx, metres(records[g[a]], records[g[b]])); if (mx > 3000) far++; }
-  console.log(`  merged groups spanning more than 3 km: ${far}`);
+  // A group over 3 km wide is either one hotel with a wrong pin somewhere (every member shares a phone number or the
+  // hotel's own web page with another member) or a suspect merge.
+  let far = 0, conflict = 0;
+  const vouched = (g) => g.every((i) => g.some((j) => j !== i && ((records[i]._phone && records[i]._phone === records[j]._phone) || (records[i]._urlOwn && records[j]._urlOwn && records[i]._url.key === records[j]._url.key))));
+  for (const g of groups) {
+    let mx = 0; for (let a = 0; a < g.length; a++) for (let b = a + 1; b < g.length; b++) mx = Math.max(mx, metres(records[g[a]], records[g[b]]));
+    if (mx > 3000) { far++; if (vouched(g)) conflict++; }
+  }
+  console.log(`  merged groups spanning more than 3 km: ${far} (${conflict} confirmed by a shared phone or web page: one hotel, a wrong pin; ${far - conflict} suspect)`);
   if (dumpDir) {
     const line = (x) => `${String(Math.round(x.dist)).padStart(6)} m | ${x.twin ? 'TWIN ' : '     '}[${records[x.i].supplier}] ${records[x.i].name}  <->  [${records[x.j].supplier}] ${records[x.j].name}  (${records[x.i].city})`;
     writeFileSync(join(dumpDir, 'hotels.txt'), ['### WRONG (merged, different IDs)', ...d.wrong.map(line), '', '### MISSED (same ID, not merged)', ...d.missed.map(line)].join('\n'));
@@ -196,7 +233,7 @@ async function generated() {
 }
 
 const cat = await liveCatalogue();
+if (cat && (onlySources || noAliases)) console.log(`(ablation: ${onlySources ? `sources ${onlySources.join(', ')}` : 'all sources'}${noAliases ? ', aliases ignored' : ''})`);
 if (cat) { liveHotels(cat); liveTours(cat); } else console.log('\n(no live catalogue at server/data/lumina.db - skipping parts 1 and 2; fetch one from the app first)');
-corpora();
-await generated();
+if (!liveOnly) { corpora(); await generated(); }
 if (dumpDir) console.log(`\nerror lists written to ${dumpDir}`);
