@@ -1,9 +1,46 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
 import { Brain, Crown, ShieldCheck, Sparkles } from 'lucide-react';
 import { Card, SupplierChip, LineChart, hue, initials, fmt, pct } from '../components/ui';
 import { CITIES } from '../engine/generator';
 import { buildListing, scoreWith, learnToRank, PERSONAS, RANK_FEATURES } from '../engine/ranking';
+
+const getJson = (u) => fetch(u).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+
+/**
+ * What tools/ltr measured on real hotel searches (Expedia ICDM 2013): how well a learned ranker orders results
+ * against Expedia's own live order, and how much being cheaper than competitors raises bookings. Shown only when
+ * the files exist; nothing here is computed in the browser or simulated.
+ */
+function RealBookingEvidence() {
+  const [d, setD] = useState(undefined);
+  useEffect(() => { Promise.all([getJson('/models/expedia/metrics.json'), getJson('/models/expedia/price-effect.json')]).then(([m, p]) => setD({ m, p })); }, []);
+  if (d === undefined) return null;
+  const { m, p } = d;
+  const fake = (x) => /fake/i.test(x?.data || '');
+  return (
+    <Card>
+      <h3><ShieldCheck size={16} color="#10b981" /> Evidence from real bookings</h3>
+      {!m && !p && <p className="small dim" style={{ lineHeight: 1.6 }} data-testid="real-ltr-missing">Not measured yet. Download <span className="mono">train.csv</span> from the Expedia hotel search competition on Kaggle (kaggle.com/c/expedia-personalized-sort), then run <span className="mono">tools/ltr/train_expedia.py</span> and <span className="mono">tools/ltr/price_effect.py</span> with <span className="mono">--out public/models/expedia</span>.</p>}
+      {m && !fake(m) && (
+        <div data-testid="real-ltr">
+          <p className="sub">LambdaMART trained on {fmt(m.searches)} real Expedia searches ({fmt(m.bookings)} bookings), scored on searches it never saw (NDCG@38, the competition's measure).</p>
+          {[["Expedia's own live order", m.test_all.ndcg38.expedia_order], ['Cheapest first', m.test_all.ndcg38.cheapest_first], ['Best reviewed first', m.test_all.ndcg38.best_reviewed_first], ['Learned (LambdaMART)', m.test_all.ndcg38.learned]].map(([k, v]) => (
+            <div key={k} className="row between small"><span>{k}</span><b className={k.startsWith('Learned') ? 'best' : ''}>{v.toFixed(3)}</b></div>
+          ))}
+          <div className="small dim" style={{ marginTop: 6 }}>Source: {m.data}. The model file runs in the browser (src/engine/gbdt.js), checked against LightGBM to 1e-9.</div>
+        </div>
+      )}
+      {p && !fake(p) && (
+        <div style={{ marginTop: 12 }} data-testid="real-price-effect">
+          <div className="row between small"><span>Odds of booking when cheaper than a competitor (vs equal)</span><b className="best">×{p.odds_vs_equal.cheaper.odds_ratio} <span className="dim">({p.odds_vs_equal.cheaper.ci95[0]}–{p.odds_vs_equal.cheaper.ci95[1]})</span></b></div>
+          <div className="row between small"><span>Odds when dearer than a competitor</span><b>×{p.odds_vs_equal.dearer.odds_ratio} <span className="dim">({p.odds_vs_equal.dearer.ci95[0]}–{p.odds_vs_equal.dearer.ci95[1]})</span></b></div>
+          <div className="small dim" style={{ marginTop: 6 }}>Measured on {fmt(p.random_order_impressions)} results Expedia showed in random order, so list position cannot explain it; controls for stars, reviews, location, price, brand and promotion.</div>
+        </div>
+      )}
+    </Card>
+  );
+}
 
 export default function Ranking({ run, resolved }) {
   const [city, setCity] = useState(CITIES[0]?.name);
@@ -44,8 +81,9 @@ export default function Ranking({ run, resolved }) {
             </div>
           ))}
         </Card>
+        <RealBookingEvidence />
         <Card>
-          <h3><Brain size={16} color="#5b5bf6" /> Learn from bookings</h3>
+          <h3><Brain size={16} color="#5b5bf6" /> Learn from bookings (simulated)</h3>
           <p className="sub">Simulates 900 search sessions in which travellers book according to hidden preferences, then learns ranking weights by comparing each booked hotel with the ones shown alongside it (RankNet-style). Results are scored on held-out sessions.</p>
           {run.live
             ? <div className="small dim" style={{ lineHeight: 1.6 }}>Not available on live data: learning needs real booking logs, and Lumina does not make any up. Switch Data to Simulation to see the learner work.</div>

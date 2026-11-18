@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Search, MapPin, Star, Phone, SlidersHorizontal, ExternalLink, Download } from 'lucide-react';
-import { hotelMapping, roomMapping, toCsv } from '../engine/export';
+import { hotelMapping, roomMapping, toCsv, gersOf } from '../engine/export';
 import { Card, SupplierChip, hue, initials, fmt, pct } from '../components/ui';
 import { FEATURES } from '../engine/hotelMatcher';
 import { CITIES, SUPPLIER_BY_ID } from '../engine/generator';
@@ -100,7 +100,9 @@ export default function Hotels({ run, resolved, threshold, setThreshold, overrid
   const [onlyMulti, setOnlyMulti] = useState(true);
   const list = useMemo(() => resolved.entities
     .filter((e) => (city === 'All' || e.golden.city === city) && (!onlyMulti || e.ids.length > 1) && (!q || e.golden.name.toLowerCase().includes(q.toLowerCase()) || e.ids.some((i) => records[i].name.toLowerCase().includes(q.toLowerCase()))))
-    .sort((a, b) => b.ids.length - a.ids.length), [resolved, city, onlyMulti, q, records]);
+    // Hotels confirmed by the most independent sources first: ten outlines of one building from a single source
+    // say less than three suppliers agreeing.
+    .sort((a, b) => b.suppliers.length - a.suppliers.length || b.ids.length - a.ids.length), [resolved, city, onlyMulti, q, records]);
   const [selId, setSelId] = useState(null);
   const sel = list.find((e) => e.id === selId) || list[0];
   const edges = useMemo(() => {
@@ -152,9 +154,11 @@ export default function Hotels({ run, resolved, threshold, setThreshold, overrid
                   <h2 style={{ margin: '8px 0 4px', letterSpacing: '-0.02em' }}>{sel.golden.name}</h2>
                   <div className="small dim row wrap" style={{ gap: 12 }}>
                     <span className="row" style={{ gap: 4 }}><MapPin size={13} />{sel.golden.address}</span>
+                    {sel.golden.locationConflict && <span className="chip amber" title="The sources put this hotel's pin in different places. The pin closest to all the others is used; check the rest." data-testid="location-conflict">Pins disagree by {sel.golden.locationConflict.km} km</span>}
                     {(sel.golden.stars || sel.golden.rating) && <span className="row" style={{ gap: 4 }}><Star size={13} />{sel.golden.stars ? `${sel.golden.stars} stars` : ''}{sel.golden.stars && sel.golden.rating ? ' · ' : ''}{sel.golden.rating ? `${sel.golden.rating.toFixed(1)}/10` : ''}</span>}
                     {sel.golden.phone && <span className="row" style={{ gap: 4 }}><Phone size={13} />{sel.golden.phone}</span>}
                     {sel.golden.url && <a className="row" style={{ gap: 4 }} href={sel.golden.url} target="_blank" rel="noreferrer noopener"><ExternalLink size={13} />Website</a>}
+                    {gersOf(records, sel.ids) && <span className="mono" title="Overture's Global Entity Reference System ID: a stable, open ID for this place, carried in the export" data-testid="gers-id">GERS {gersOf(records, sel.ids).slice(0, 8)}…</span>}
                   </div>
                   <p className="small" style={{ lineHeight: 1.6, color: 'var(--ink2)' }}>{sel.golden.description}</p>
                   <div className="tag-list">{sel.golden.amenities.slice(0, 10).map((a) => <span key={a.a} className="chip">{a.a}<span className="dim">×{a.votes}</span></span>)}</div>

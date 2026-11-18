@@ -49,7 +49,7 @@ Nothing is generated. Type any city on the **Data Sources** page (or run `npm ru
 | Wikivoyage (MediaWiki API) | Hotels and attractions: descriptions, addresses, phones, guide prices | nothing |
 | TBO Holidays | Rooms, rates, cancellation policies, hotel content | `TBO_USERNAME`, `TBO_PASSWORD` |
 | Hotelbeds | Rooms, rates, cancellation, payment type; priced activities | `HOTELBEDS_API_KEY`, `HOTELBEDS_SECRET` |
-| Amadeus | Rooms, rates, cancellation, payment type | `AMADEUS_CLIENT_ID`, `AMADEUS_CLIENT_SECRET` |
+| Amadeus | Rooms, rates, cancellation, payment type | `AMADEUS_CLIENT_ID`, `AMADEUS_CLIENT_SECRET`, `AMADEUS_HOST`. Amadeus closed its free Self-Service keys on 17 July 2026, so this needs Amadeus Enterprise access. |
 
 Copy `.env.example` to `.env`, fill in the keys you have and restart. Suppliers without keys stay off and the Data Sources page says which keys they need.
 

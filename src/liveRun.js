@@ -13,6 +13,23 @@ export function loadRealHotels() {
   return realPromise;
 }
 
+/**
+ * The engine's result on the stored live catalogue (open data), computed on the server. Null while loading, when
+ * the server is not running, or when no city has been fetched yet: the caller then shows simulated numbers, labelled.
+ */
+export function useCatalogueSummary() {
+  const [summary, setSummary] = useState(null);
+  useEffect(() => {
+    let alive = true;
+    fetch('/api/feeds/summary')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => { if (alive && d && !d.empty && d.listings) setSummary(d); })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, []);
+  return summary;
+}
+
 /** Runs the real engine on a small fresh world. Uses real hotels when available. Powers the public pages' live numbers. */
 export function useLiveRun(hotelsPerCity = 14) {
   const [seed, setSeed] = useState(randomSeed);

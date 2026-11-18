@@ -44,7 +44,7 @@ In the live data, Conrad Bangkok arrives from three sources under two different 
 ## Honest limits
 
 - Prices, routing and ranking run on simulated supplier offers until keys are connected. The app labels them as simulated.
-- The 147 hand-checked hotel pairs were labelled by the team (`tests/fixtures/hotel-adjudication.mjs`), not by an independent party. "Unsure" pairs count against us.
+- The 147 checked hotel pairs (`tests/fixtures/hotel-adjudication.mjs`) were first labelled with an AI assistant, each verdict with a written reason, and not by an independent party. "Unsure" pairs count against us. **Before the demo: re-check all 147 yourself, then change this line to say so.**
 - Bangkok is the weakest city (hand-checked F1 0.874), mostly renamed hotels.
 
 ## Backup plan

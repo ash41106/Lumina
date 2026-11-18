@@ -72,7 +72,8 @@ export default function Sources({ feed }) {
                     <td className="small">{s.kind === 'pricing' ? 'Rooms and prices' : 'Content'}</td>
                     <td>{s.enabled
                       ? <span className="chip green"><Check size={11} /> Connected</span>
-                      : <span className="chip amber" title={`Set ${s.needs.join(', ')} in the server's .env file`}><KeyRound size={11} /> Needs {s.needs.join(', ')}</span>}</td>
+                      : <span className="chip amber" title={`Set ${s.needs.join(', ')} in the server's .env file`}><KeyRound size={11} /> Needs {s.needs.join(', ')}</span>}
+                      {s.note && <div className="small dim" style={{ marginTop: 4 }}>{s.note}</div>}</td>
                     <td style={{ textAlign: 'right' }}>{fmt(total(s.id, 'hotel'))}</td>
                     <td style={{ textAlign: 'right' }}>{fmt(total(s.id, 'tour'))}</td>
                     <td className="small">{r ? (r.ok ? `OK · ${ago(r.at)}` : <span className="bad-text">Failed · {ago(r.at)}</span>) : '—'}</td>

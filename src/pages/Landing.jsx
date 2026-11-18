@@ -7,7 +7,7 @@ import { Counter, SupplierChip, fmt, pct } from '../components/ui';
 import { SUPPLIERS } from '../engine/generator.js';
 import { parseRoom } from '../engine/rooms.js';
 import { useAuth } from '../auth';
-import { useLiveRun } from '../liveRun';
+import { useCatalogueSummary, useLiveRun } from '../liveRun';
 import { ThemeToggle } from '../theme';
 
 const EASE = [0.16, 1, 0.3, 1];
@@ -232,10 +232,18 @@ export default function Landing() {
   const cta = user ? { to: '/app/overview', label: 'Open workspace' } : { to: '/signup', label: 'Create free workspace' };
   const m = live?.resolved.metrics;
   const variants = live ? live.run.tours.attractions.reduce((a, x) => a + x.variants.length, 0) : 0;
-  const stats = [
-    ['Listings read', live && <Counter value={live.run.records.length} />, `from ${SUPPLIERS.length} supplier feeds`],
+  const real = useCatalogueSummary();
+  // The hero shows the real catalogue whenever the server has one. Otherwise it falls back to the small simulated run
+  // below and says so, so a simulated score is never read as a real one.
+  const stats = real ? [
+    ['Listings read', <Counter key="l" value={real.listings} />, `from ${real.sources.filter((s) => s.listings).length} real sources, ${real.cities.length} cities`],
+    ['Hotels found', <Counter key="h" value={real.hotels} />, `${fmt(real.duplicatesRemoved)} duplicate listings merged`],
+    ['Match accuracy', real.accuracy && <Counter key="a" value={real.accuracy.f1 * 100} decimals={1} suffix="%" />, 'F1 vs Wikidata IDs the matcher never sees'],
+    ['Whole catalogue', <Counter key="t" value={real.ms.total} suffix=" ms" />, 'matched on the server'],
+  ] : [
+    ['Listings read', live && <Counter value={live.run.records.length} />, `from ${SUPPLIERS.length} simulated supplier feeds`],
     ['Hotels found', live && <Counter value={live.resolved.entities.length} />, 'after merging duplicates'],
-    ['Match accuracy', live && <Counter value={m.f1 * 100} decimals={1} suffix="%" />, 'F1 against hidden truth'],
+    ['Match accuracy', live && <Counter value={m.f1 * 100} decimals={1} suffix="%" />, 'F1 on simulated feeds'],
     ['End to end', live && <Counter value={live.run.ms} suffix=" ms" />, 'in your browser'],
   ];
 
