@@ -48,7 +48,7 @@ export function liveWorld(catalogue) {
   const known = new Map((catalogue.history || []).map((h) => [h.supplier, h]));
   const health = new Map((catalogue.fetchHealth || []).map((h) => [h.supplier, h]));
   const history = catalogue.suppliers.map((s) => known.get(s.id) || { supplier: s.id, bookings: 0, confirmed: 0, failed: 0, priceJumps: 0, avgLatency: health.get(s.id)?.avgMs ?? 0 });
-  return { live: true, hotels: [], records, tours: [], tourRecords, history, hiddenPrefs: null, seed: 0, realCount: 0, fetchedAt: catalogue.generatedAt, version: catalogue.version ?? 0 };
+  return { live: true, hotels: [], records, tours: [], tourRecords, history, hiddenPrefs: null, seed: 0, realCount: 0, fetchedAt: catalogue.generatedAt, version: catalogue.version ?? 0, imageMeta: catalogue.imageMeta || null };
 }
 
 export async function runPipeline(config, onProgress, realHotels = null, catalogue = null) {
@@ -114,7 +114,7 @@ export function resolveEntities(run, threshold, overrides) {
   const anomalies = [];
   const entities = groups.map((ids) => {
     const id = entityId(ids.map((i) => records[i].id));
-    const golden = goldenRecord(records, ids, reliability);
+    const golden = goldenRecord(records, ids, reliability, run.world?.imageMeta);
     const rooms = mapRooms(records, ids);
     // Quarantine prices that are almost certainly feed errors before they can win a comparison.
     const flags = flagPrices(rooms, id, golden.name);

@@ -120,7 +120,8 @@ export function createApp({ dbPath = ':memory:', secureCookies = false, feeds: f
     res.writeHead(200, gz ? { ...h, 'Content-Encoding': 'gzip' } : h);
     res.end(gz ? c.gz : c.body);
   };
-  const catalogueKey = (cat) => `${cat.version}|${cat.cities.length}|${cat.records.length}|${cat.tourRecords.length}|${cat.history.reduce((s, x) => s + x.bookings, 0)}`;
+  // Photos analysed after a fetch change the catalogue too, so their count is part of the key.
+  const catalogueKey = (cat) => `${cat.version}|${cat.cities.length}|${cat.records.length}|${cat.tourRecords.length}|${cat.history.reduce((s, x) => s + x.bookings, 0)}|${Object.keys(cat.imageMeta || {}).length}`;
 
   const publicUser = (u) => ({ id: u.id, email: u.email, name: u.name, createdAt: u.created_at });
   const cookie = (value, maxAgeSec) => `${COOKIE}=${value}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${maxAgeSec}${secureCookies ? '; Secure' : ''}`;

@@ -15,11 +15,15 @@
     "test:e2e": "node tests/e2e.mjs",
     "eval": "node --max-old-space-size=6000 tools/eval.mjs",
     "llm-review": "node --max-old-space-size=6000 tools/llm-review.mjs",
-    "fsq-bench": "node --max-old-space-size=8000 tools/fsq-benchmark.mjs"
+    "fsq-bench": "node --max-old-space-size=8000 tools/fsq-benchmark.mjs",
+    "images": "node tools/images.mjs",
+    "rank-eval": "node --max-old-space-size=6000 tools/attraction-rank-eval.mjs"
   },
   "dependencies": {
     "framer-motion": "^11.11.17",
+    "jpeg-js": "^0.4.4",
     "lucide-react": "^0.460.0",
+    "pngjs": "^7.0.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "react-router-dom": "^7.18.5"

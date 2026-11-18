@@ -21,7 +21,7 @@ export function makeHttp({ fetchImpl = globalThis.fetch, minGapMs = 1100, sleep 
       if (slot > Date.now()) await sleep(slot - Date.now());
       try {
         const res = await fetchImpl(url, { method, body, headers: { 'User-Agent': USER_AGENT, Accept: 'application/json', ...headers }, signal: AbortSignal.timeout(timeoutMs) });
-        if (res.ok) return as === 'text' ? await res.text() : await res.json();
+        if (res.ok) return as === 'text' ? await res.text() : as === 'buffer' ? Buffer.from(await res.arrayBuffer()) : await res.json();
         lastErr = new FeedError(`${host} answered ${res.status}`, res.status);
         if (res.status !== 429 && res.status < 500) throw Object.assign(lastErr, { fatal: true });
         const retryAfter = Number(res.headers?.get?.('retry-after'));

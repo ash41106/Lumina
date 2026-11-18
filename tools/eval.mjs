@@ -20,7 +20,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
-import { prepare, block, trainEM, cluster, evaluate, disagreements } from '../src/engine/hotelMatcher.js';
+import { prepare, block, trainEM, cluster, evaluate, disagreements, goldenRecord } from '../src/engine/hotelMatcher.js';
 import { matchTours, tourMetrics, parseTour } from '../src/engine/tours.js';
 import { parseRoom } from '../src/engine/rooms.js';
 import { runPipeline, resolveEntities, pairKey } from '../src/engine/pipeline.js';
@@ -138,6 +138,12 @@ function liveHotels(cat) {
     kept += keys.size;
   }
   console.log(`  images: ${links} links -> ${kept} distinct pictures on the merged hotels (${links - kept - dropped} duplicates merged, ${dropped} links that were not pictures dropped)`);
+  if (cat.imageMeta && Object.keys(cat.imageMeta).length) {
+    // With photo facts (npm run images): copies under other names or sizes, and pictures too small for a card.
+    let near = 0, small = 0, shown = 0;
+    for (const g of groups) { const s = goldenRecord(records, g, {}, cat.imageMeta).imageStats; near += s.nearDup; small += s.tooSmall; shown += s.unique; }
+    console.log(`  photo facts for ${Object.keys(cat.imageMeta).length} pictures: ${near} more copies merged by SHA-1 or perceptual hash, ${small} too small for a listing card dropped, ${shown} shown`);
+  }
   // A group over 3 km wide is either one hotel with a wrong pin somewhere (every member shares a phone number or the
   // hotel's own web page with another member) or a suspect merge.
   let far = 0, conflict = 0;

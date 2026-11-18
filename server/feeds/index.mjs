@@ -13,6 +13,7 @@ import { foursquare } from './sources/foursquare.mjs';
 import { createDuck } from './duck.mjs';
 import { createFx, stay } from './pricing.mjs';
 import { withTape, hasTape } from './tape.mjs';
+import { createImageMeta } from './images.mjs';
 
 // Content sources need no account. Pricing suppliers switch on when their keys are present in the environment.
 // Bulk sources (Overture, Foursquare) read public GeoParquet files with DuckDB, which is an optional dependency.
@@ -57,6 +58,7 @@ export function createFeeds({ db, env = process.env, fetchImpl, minGapMs, sleep,
   const http = makeHttp({ fetchImpl, minGapMs: replaying ? 0 : minGapMs, sleep });
   const fx = createFx({ db, http });
   const ctx = { http, env, fx };
+  const images = createImageMeta({ db, http });
   const q = {
     cities: db.prepare('SELECT * FROM feed_cities ORDER BY added_at, id'),
     city: db.prepare('SELECT * FROM feed_cities WHERE id = ?'),
@@ -230,6 +232,8 @@ export function createFeeds({ db, env = process.env, fetchImpl, minGapMs, sleep,
       cities: cities.map((c) => ({ name: c.name, lat: c.lat, lng: c.lng, country: c.country })),
       suppliers: sources.filter((s) => used.has(s.id)).map(meta),
       records, tourRecords,
+      // Facts about each photo (size, SHA-1, perceptual hash) so golden records can drop duplicates and pick a cover.
+      imageMeta: images.lookup([...records, ...tourRecords].flatMap((r) => r.images)),
       fetchHealth: stats.map((s) => ({ supplier: s.source, runs: s.n, ok: s.ok, avgMs: Math.round(s.ms) })),
       // Reliability evidence per pricing supplier: quotes asked again, how many still held, how many changed price.
       history: q.recheckStats.all().map((r) => ({ supplier: r.source, bookings: r.n, confirmed: r.ok - r.changed, failed: r.n - r.ok, priceJumps: r.changed, avgLatency: Math.round(r.ms), basis: 'rechecks' })),
@@ -242,6 +246,8 @@ export function createFeeds({ db, env = process.env, fetchImpl, minGapMs, sleep,
 
   return {
     addCity, ingestCity, enqueue, status, catalogue, geocode,
+    /** Size, SHA-1 and perceptual hash of every photo in the catalogue not analysed before. */
+    enrichImages: (onProgress) => images.enrich(q.records.all().flatMap((row) => JSON.parse(row.data).images || []), onProgress),
     removeCity: (id) => q.deleteCity.run(id).changes > 0,
     city: (id) => cityOf(q.city.get(id)),
     cities: () => q.cities.all().map(cityOf),

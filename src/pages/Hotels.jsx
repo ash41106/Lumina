@@ -164,7 +164,7 @@ export default function Hotels({ run, resolved, threshold, setThreshold, overrid
                   <div className="tag-list">{sel.golden.amenities.slice(0, 10).map((a) => <span key={a.a} className="chip">{a.a}<span className="dim">×{a.votes}</span></span>)}</div>
                   {sel.golden.priceNote && <div className="small dim" style={{ marginTop: 8 }}>Guide price (Wikivoyage, not a live rate): {sel.golden.priceNote}</div>}
                   <div className="row small" style={{ marginTop: 10, gap: 14 }}>
-                    <span title="The same photo sent by several suppliers under different links is kept once; links that are not pictures are dropped."><b>{sel.golden.images.length}</b> unique image{sel.golden.images.length === 1 ? '' : 's'}{sel.golden.imageStats.refs > sel.golden.images.length ? ` (from ${sel.golden.imageStats.refs} links)` : ''}</span>
+                    <span title="The same photo sent by several suppliers under different links is kept once; links that are not pictures are dropped."><b>{sel.golden.images.length}</b> unique image{sel.golden.images.length === 1 ? '' : 's'}{sel.golden.imageStats.refs > sel.golden.images.length ? ` (from ${sel.golden.imageStats.refs} links)` : ''}{sel.golden.imageStats.nearDup ? ` · ${sel.golden.imageStats.nearDup} copy merged by picture` : ''}{sel.golden.imageStats.tooSmall ? ` · ${sel.golden.imageStats.tooSmall} too small dropped` : ''}</span>
                     <span><b className="best">+{pct(sel.golden.contentUplift, 0)}</b> content vs best single feed</span>
                   </div>
                 </div>

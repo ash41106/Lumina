@@ -3,6 +3,7 @@
 // serviced apartments, or two places kilometres apart with nothing else in common are never the same property.
 import { hotelTokens, addrTokens, TYPE_WORDS, softSim, trigrams, jaroWinkler, haversine, digits, houseNumbers, urlKey, propertyKind, cleanHotelName, imageKey, imageUrl } from './text.js';
 import { makeRng } from './random.js';
+import { hamming, photoQuality, metaKeyOf, MIN_SIDE, SAME_PHOTO_BITS } from './imageHash.js';
 
 export const FEATURES = [
   { key: 'name', label: 'Name', levels: ['Same, distinctive name', 'Same, short or common name', 'Spelling differs', 'One adds a common word', 'One adds a distinctive word', 'Partly different', 'Different'] },
@@ -532,7 +533,7 @@ export function prCurve(records, scored, totalTrue) {
 }
 
 // ------------------------------------------------------------ golden record
-export function goldenRecord(records, ids, reliability) {
+export function goldenRecord(records, ids, reliability, meta = null) {
   const recs = ids.map((i) => records[i]);
   // Name: medoid (most similar to all others) — robust to typos & abbreviations; prefer richer suppliers on ties,
   // and a name without a booking site's listing number or brand tag over one with it.
@@ -568,7 +569,22 @@ export function goldenRecord(records, ids, reliability) {
     e.sources.add(r.supplier);
     byImage.set(key, e);
   }
-  const imageList = [...byImage.values()].sort((a, b) => b.sources.size - a.sources.size);
+  // With photo facts (size, SHA-1, perceptual hash): the same picture under two file names or links, or a
+  // resized or recompressed copy, is kept once; pictures too small for a listing card are dropped; the best
+  // picture that most sources chose becomes the cover.
+  let nearDup = 0, tooSmall = 0;
+  let imageList = [...byImage.entries()].map(([key, e]) => ({ ...e, meta: meta?.[metaKeyOf(key)] || null }));
+  if (meta) {
+    const kept = [];
+    for (const e of imageList.sort((a, b) => b.sources.size - a.sources.size || photoQuality(b.meta) - photoQuality(a.meta))) {
+      if (e.meta?.w && Math.min(e.meta.w, e.meta.h) < MIN_SIDE) { tooSmall++; continue; }
+      const twin = kept.find((k) => k.meta && e.meta && ((k.meta.sha1 && k.meta.sha1 === e.meta.sha1) || (k.meta.dhash && e.meta.dhash && hamming(k.meta.dhash, e.meta.dhash) <= SAME_PHOTO_BITS)));
+      if (twin) { nearDup++; for (const s of e.sources) twin.sources.add(s); continue; }
+      kept.push(e);
+    }
+    imageList = kept;
+  }
+  imageList.sort((a, b) => b.sources.size - a.sources.size || photoQuality(b.meta) - photoQuality(a.meta));
   const images = imageList.map((e) => e.url);
   const longest = (pick) => recs.filter((r) => pick(r)).sort((a, b) => String(pick(b)).length - String(pick(a)).length)[0];
   const descFrom = longest((r) => r.description), addrFrom = longest((r) => r.address);
@@ -597,7 +613,7 @@ export function goldenRecord(records, ids, reliability) {
     rating: ratings.length ? ratings.reduce((a, b) => a + b, 0) / ratings.length : null,
     amenities: Object.entries(amen).sort((a, b) => b[1] - a[1]).map(([a, n]) => ({ a, votes: n })),
     images, description,
-    imageStats: { refs: imageRefs, unique: images.length, shared: imageList.filter((e) => e.sources.size > 1).length },
+    imageStats: { refs: imageRefs, unique: images.length, shared: imageList.filter((e) => e.sources.size > 1).length, nearDup, tooSmall, checked: !!meta },
     content: goldContent, contentUplift: bestSingle ? goldContent / bestSingle - 1 : 0,
   };
 }

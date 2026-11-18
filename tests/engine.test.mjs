@@ -410,3 +410,43 @@ test('live attraction ranking: real signals only, a famous place confirmed by se
   assert.ok(ndcgAt([1, 2, 3], 3) < 1);
   assert.deepEqual(window12(new Date(Date.UTC(2026, 10, 18))), ['2025110100', '2026103100']);
 });
+
+test('photos: dHash survives resizing and brightness, tells different photos apart, and golden records drop copies and tiny pictures', async () => {
+  const { dhashRgba, hamming } = await import('../src/engine/imageHash.js');
+  const { goldenRecord } = await import('../src/engine/hotelMatcher.js');
+  const { decode } = await import('../server/feeds/images.mjs');
+  const jpeg = (await import('jpeg-js')).default;
+  // A synthetic "photo": a lit window on a darker facade, drawn at any size and brightness.
+  const draw = (w, h, light = 0, shift = 0) => {
+    const px = new Uint8Array(w * h * 4);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const u = x / w + shift, v = y / h;
+      const g = (Math.sin(u * 9) * 60 + Math.cos(v * 7) * 50 + (u > 0.3 && u < 0.6 && v > 0.2 && v < 0.5 ? 90 : 0) + 100 + light) | 0;
+      const i = (y * w + x) * 4; px[i] = px[i + 1] = px[i + 2] = Math.max(0, Math.min(255, g)); px[i + 3] = 255;
+    }
+    return px;
+  };
+  const a = dhashRgba(draw(640, 480), 640, 480);
+  const resized = dhashRgba(draw(96, 72, 25), 96, 72);
+  const other = dhashRgba(draw(640, 480, 0, 0.45), 640, 480);
+  assert.ok(hamming(a, resized) <= 4, `resized and brighter copy: ${hamming(a, resized)} bits`);
+  assert.ok(hamming(a, other) > 16, `a different picture: ${hamming(a, other)} bits`);
+  // A real JPEG round trip: encode, decode with the server's decoder, same hash within a few bits.
+  const enc = jpeg.encode({ data: draw(200, 150), width: 200, height: 150 }, 60).data;
+  const dec = decode(enc);
+  assert.equal(dec.w, 200);
+  assert.ok(hamming(dhashRgba(dec.rgba, dec.w, dec.h), dhashRgba(draw(200, 150), 200, 150)) <= 3);
+
+  const img = (f) => `https://commons.wikimedia.org/wiki/Special:FilePath/${f}?width=800`;
+  const rec = (supplier, images) => ({ supplier, name: 'Palm Hotel', city: 'Dubai', lat: 25.2, lng: 55.3, stars: null, amenities: [], description: '', images, _core: ['palm'], _decorated: false });
+  const recs = [rec('osm', [img('Palm.jpg'), img('Tiny.jpg')]), rec('wikidata', [img('Palm_copy.jpg'), img('Lobby.jpg')])];
+  const meta = {
+    'commons:Palm.jpg': { w: 4000, h: 3000, sha1: 'aaa', dhash: a }, 'commons:Palm copy.jpg': { w: 1600, h: 1200, sha1: 'bbb', dhash: resized },
+    'commons:Lobby.jpg': { w: 2000, h: 1500, sha1: 'ccc', dhash: other }, 'commons:Tiny.jpg': { w: 120, h: 90, sha1: 'ddd', dhash: '0000000000000000' },
+  };
+  const g = goldenRecord(recs, [0, 1], {}, meta);
+  assert.equal(g.images.length, 2, 'copy merged, tiny picture dropped');
+  assert.match(g.images[0], /Palm\.jpg/, 'the photo two sources chose is the cover');
+  assert.deepEqual([g.imageStats.nearDup, g.imageStats.tooSmall], [1, 1]);
+  assert.equal(goldenRecord(recs, [0, 1], {}).images.length, 4, 'without photo facts nothing is merged or dropped');
+});
