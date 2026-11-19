@@ -25,6 +25,7 @@ import { matchTours, tourMetrics, parseTour } from '../src/engine/tours.js';
 import { parseRoom } from '../src/engine/rooms.js';
 import { runPipeline, resolveEntities, pairKey } from '../src/engine/pipeline.js';
 import { ADJUDICATED } from '../tests/fixtures/hotel-adjudication.mjs';
+import { ATTRACTION_ADJUDICATED } from '../tests/fixtures/attraction-adjudication.mjs';
 import { imageKey } from '../src/engine/text.js';
 import { learnToRank, PERSONAS } from '../src/engine/ranking.js';
 import { CITIES } from '../src/engine/generator.js';
@@ -210,6 +211,23 @@ function liveTours(cat) {
   for (const list of byQ.values()) for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++)
     if (where.get(list[i].id) !== where.get(list[j].id)) missed.push(`[${list[i].supplier}] ${list[i].title}  <->  [${list[j].supplier}] ${list[j].title}  (${list[i].city})`);
   console.log(`  wrong pairs ${wrong.length}, missed pairs ${missed.length}`);
+  // The same score with the hand verdicts applied (tests/fixtures/attraction-adjudication.mjs): a "wrong" merge judged
+  // one site counts as found. "unsure" and pairs not listed are scored by Wikidata alone.
+  const verdict = new Map(ATTRACTION_ADJUDICATED.map(([x, y, v]) => [pairKey(x, y), v]));
+  let pred = 0, tp = 0, judgedSame = 0, judged = 0;
+  for (const x of t.attractions) {
+    const lab = x.members.map((m) => m.r).filter((r) => r._truth);
+    for (let i = 0; i < lab.length; i++) for (let j = i + 1; j < lab.length; j++) {
+      pred++;
+      if (lab[i]._truth === lab[j]._truth) { tp++; continue; }
+      const v = verdict.get(pairKey(lab[i].id, lab[j].id));
+      if (v) judged++;
+      if (v === 'same') judgedSame++;
+    }
+  }
+  const tt = [...byQ.values()].reduce((s, l) => s + (l.length * (l.length - 1)) / 2, 0);
+  const hp = (tp + judgedSame) / pred, hr = (tp + judgedSame) / (tt + judgedSame);
+  console.log(`  hand-checked: precision ${f3(hp)}   recall ${f3(hr)}   F1 ${f3((2 * hp * hr) / (hp + hr))}   (${judgedSame} of ${wrong.length} "wrong" merges are one site with two Wikidata items; ${wrong.length - judged} not yet judged)`);
   if (dumpDir) writeFileSync(join(dumpDir, 'attractions.txt'), ['### WRONG', ...wrong.sort(), '', '### MISSED', ...missed.sort()].join('\n'));
 }
 

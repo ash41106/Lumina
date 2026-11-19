@@ -3,6 +3,8 @@ import { hasLatin, validCoord, firstPhone, clip, httpUrl, commonsImage } from '.
 
 const ENDPOINT = 'https://query.wikidata.org/sparql';
 const HOTEL = 'wd:Q27686';
+// Items with a dissolved/demolished date (P576) or a closure date (P3999) are left out: "Old St Paul's Cathedral" or a
+// hotel that shut in 2023 is history, not something to sell, and would otherwise be merged with what stands there now.
 // Kinds of place a visitor goes to see. Matched directly (no subclass walk) so the query stays light on the public endpoint.
 const SIGHTS = [
   'Q570116', 'Q33506', 'Q207694', 'Q2319498', 'Q4989906', 'Q16560', 'Q23413', 'Q22698', 'Q167346', 'Q43501', 'Q2281788', 'Q194195', 'Q2416723',
@@ -14,6 +16,7 @@ function sparql(city, classes, { deep, minSitelinks = 0 }) {
   SERVICE wikibase:around { ?h wdt:P625 ?c . bd:serviceParam wikibase:center "Point(${city.lng} ${city.lat})"^^geo:wktLiteral . bd:serviceParam wikibase:radius "${Math.round(city.radiusKm)}" . }
   VALUES ?cls { ${classes.join(' ')} } ?h ${deep ? 'wdt:P31/wdt:P279*' : 'wdt:P31'} ?cls .
   ?h wikibase:sitelinks ?sl . ${minSitelinks ? `FILTER(?sl >= ${minSitelinks})` : ''}
+  FILTER NOT EXISTS { ?h wdt:P576 [] } FILTER NOT EXISTS { ?h wdt:P3999 [] }
   OPTIONAL { ?art schema:about ?h ; schema:isPartOf <https://en.wikipedia.org/> ; schema:name ?wiki }
   OPTIONAL { ?h wdt:P18 ?img } OPTIONAL { ?h wdt:P856 ?web } OPTIONAL { ?h wdt:P6375 ?addr } OPTIONAL { ?h wdt:P1329 ?phone }
   SERVICE wikibase:label { bd:serviceParam wikibase:language "en" }

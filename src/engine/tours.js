@@ -161,7 +161,7 @@ function alignPlaces(a, b) {
   let soft = false;
   for (const t of a) {
     let j = b.findIndex((u, k) => !used[k] && u === t);
-    if (j < 0) { j = b.findIndex((u, k) => !used[k] && t.length >= 4 && u.length >= 4 && t[0] === u[0] && !/\d/.test(t + u) && jaroWinkler(t, u) >= 0.92); if (j >= 0) soft = true; }
+    if (j < 0) { j = b.findIndex((u, k) => !used[k] && t.length >= 4 && u.length >= 4 && Math.abs(t.length - u.length) <= 2 && t[0] === u[0] && !/\d/.test(t + u) && jaroWinkler(t, u) >= 0.92); if (j >= 0) soft = true; }
     if (j < 0) return null;
     used[j] = true;
   }
@@ -174,7 +174,7 @@ function containedIn(small, big) {
   const used = new Array(big.length).fill(false);
   for (const t of small) {
     let j = big.findIndex((u, k) => !used[k] && u === t);
-    if (j < 0) j = big.findIndex((u, k) => !used[k] && t.length >= 4 && u.length >= 4 && t[0] === u[0] && !/\d/.test(t + u) && jaroWinkler(t, u) >= 0.92);
+    if (j < 0) j = big.findIndex((u, k) => !used[k] && t.length >= 4 && u.length >= 4 && Math.abs(t.length - u.length) <= 2 && t[0] === u[0] && !/\d/.test(t + u) && jaroWinkler(t, u) >= 0.92);
     if (j < 0) return null;
     used[j] = true;
   }
@@ -182,6 +182,7 @@ function containedIn(small, big) {
 }
 const NEAR_CONTAINED = 300; // metres: "Ham House" and "Ham House & Garden" are one site; a namesake elsewhere is not
 
+const SAME_POINT = 2; // metres: closer than any two surveys of a site would agree, so the coordinates were copied
 const FAR_NAMED = 1200, FAR_PLAIN = 250; // metres: a named site spreads over a park or a palace; a plainly named one must be close
 
 // ---------------------------------------------------------------- matching
@@ -243,6 +244,14 @@ export function matchTours(recs, threshold = 0.74) {
         // Exactly one kind of addition: either one more name word ("Centre Georges Pompidou") or more place types
         // ("Chiswick House and Gardens"), never both ("Old Royal Naval College Visitor Centre"), never a number
         // ("10 Downing Street"), and never a type added to a name that has none ("Bank of England" / "... Museum").
+        // Two listings at the very same point (to the metre) took their coordinates from one another or from a common
+        // source. Then one distinctive name inside the other is enough, even if it adds a kind of place:
+        // "Thian Hock Keng" / "Thian Hock Keng Temple", "Petit Palais" / "Musée du Petit Palais".
+        if (dist != null && dist <= SAME_POINT) {
+          const [S, L] = A.pl.core.length <= B.pl.core.length ? [A.pl, B.pl] : [B.pl, A.pl];
+          const fits = S.core.length === L.core.length ? alignPlaces(S.core, L.core) : containedIn(S.core, L.core);
+          if (fits != null && (rare(S) || S.kinds.size > 0) && !(L.core.some((t) => /\d/.test(t)) && !S.core.some((t) => /\d/.test(t)))) { link(ids[a], ids[b], 6); continue; }
+        }
         if (dist != null && dist <= NEAR_CONTAINED) {
           const fewer = (x, y) => x.core.length < y.core.length || (x.core.length === y.core.length && x.kinds.size <= y.kinds.size);
           const [S, L] = fewer(A.pl, B.pl) ? [A.pl, B.pl] : [B.pl, A.pl];
