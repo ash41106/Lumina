@@ -90,8 +90,10 @@ test('OCTO products become one listing per option with structured inclusions, du
   assert.equal(std.price, 74, 'adult from-price, 59.00 EUR, in USD');
   assert.deepEqual([std.lat, std.lng], [48.8584, 2.2945], 'placed at the attraction, not at the meeting point');
   assert.deepEqual(std.images[0], 'https://img.example/c.jpg', 'the cover photo comes first');
-  assert.deepEqual(std.structured, { transfer: 'none', meal: 'none', ticket: 'standard', guide: true, duration: 2, cancellation: 'free' }, 'pickup is listed as an exclusion, so it does not count');
-  assert.deepEqual(summit.structured, { transfer: 'none', meal: 'dinner', ticket: 'skip', guide: true, duration: 3.5, cancellation: 'free' });
+  assert.deepEqual(std.structured, { transfer: 'none', meal: 'none', ticket: 'standard', guide: true, duration: 2, cancellation: 'free', access: 'entry' }, 'pickup is listed as an exclusion, so it does not count; admission is a location of the product');
+  assert.deepEqual(summit.structured, { transfer: 'none', meal: 'dinner', ticket: 'skip', guide: true, duration: 3.5, cancellation: 'free', access: 'entry' });
+  const outside = octoListings({ ...product, features: [...product.features, { type: 'EXCLUSION', shortDescription: 'Entrance tickets' }] }, usd)[0];
+  assert.equal(outside.structured.access, 'outside', 'entry listed as an exclusion means outside only');
   assert.equal(nonref.structured.cancellation, 'nonref');
   assert.equal(std.octo.admission, true);
   assert.equal(std.octo.cancelCutoffHours, 24);

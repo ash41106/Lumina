@@ -64,6 +64,11 @@ const readCancellation = (text) => {
   if (/\bnon[\s-]*refundable\b|\bno refunds?\b|\bnot refundable\b/.test(s)) return 'nonref';
   return /\bfree cancell?ation\b|\bfull(?:y)? refund(?:able)?\b|\bcancel for free\b/.test(s) ? 'free' : 'unknown';
 };
+// Whether a package gets the traveller inside. "Entrance fees not included" and "exterior only" mean it does not.
+const NO_ENTRY = /\b(?:exterior only|outside only|(?:seen|viewed?|visit) from (?:the )?outside|entr(?:y|ance)(?: fees?| tickets?)? (?:is |are )?(?:not included|extra|at own (?:cost|expense)|payable)|admission(?: fees?| tickets?)? (?:is |are )?(?:not included|extra|payable)|(?:does not|doesn t) include (?:entry|entrance|admission)|without (?:entry|entrance|admission)|no (?:entry|entrance|admission))\b/;
+const ENTRY = /\b(?:(?:entry|entrance|admission)(?: tickets?| fees?)? (?:is |are )?included|includes? (?:entry|entrance|admission)|(?:entry|entrance|admission) tickets?|skip[\s-]*the[\s-]*(?:line|queue)|fast[\s-]*track|summit access)\b/;
+export const readAccess = (text) => { const s = plainText(text); return NO_ENTRY.test(s) ? 'outside' : ENTRY.test(s) ? 'entry' : 'unknown'; };
+
 /** Durations a traveller would call the same thing. A listing that says "Full-Day" and one that says "9 hours" agree. */
 export const durationBand = (h) => (h == null ? 'any' : h <= 2.5 ? 'short' : h <= 5 ? 'half-day' : h < 8 ? 'most of a day' : h <= 14 ? 'full day' : 'multi-day');
 
@@ -72,6 +77,8 @@ export function parseTour(rec) {
   const all = `${rec.title}. ${rec.description || ''}`;
   const fromText = { ...readInclusions(all), duration: readDuration(all) };
   const inc = rec.structured ? { ...fromText, ...Object.fromEntries(Object.entries(rec.structured).filter(([, v]) => v != null)) } : fromText;
+  // Access type: does the package get you inside? The supplier's structured flag wins over the text.
+  inc.access = rec.structured?.access || readAccess(all);
   // A supplier's stated cancellation term (OCTO's cutoff) beats what the text seems to say.
   inc.cancellation = rec.structured?.cancellation && rec.structured.cancellation !== 'unknown' ? rec.structured.cancellation : readCancellation(all);
   const cityTok = new Set(tokenize(rec.city));
@@ -96,13 +103,15 @@ export function parseTour(rec) {
   return { ...inc, core, options: [...options], display: shown.join(' '), source: rec.structured ? 'structured' : 'nlp' };
 }
 
-export const sigOf = (p) => `${p.transfer}|${p.meal}|${p.ticket}|${p.guide}`;
+// Access only splits packages when one says outright that entry is not included; "not stated" never does.
+export const sigOf = (p) => `${p.transfer}|${p.meal}|${p.ticket}|${p.guide}${p.access === 'outside' ? '|outside' : ''}`;
 export const inclusionValue = (p) => (INCLUSION_VALUE.transfer[p.transfer] || 0) + (INCLUSION_VALUE.meal[p.meal] || 0) + (INCLUSION_VALUE.ticket[p.ticket] || 0) + (p.guide ? INCLUSION_VALUE.guide : 0);
 
 export function describeDiff(a, b) {
   const out = [];
   const lab = { transfer: { none: 'No transfer', shared: 'Shared transfer', private: 'Private transfer' }, meal: { none: 'No meal', breakfast: 'Breakfast', lunch: 'Lunch', dinner: 'Dinner', bbq: 'BBQ dinner' }, ticket: { standard: 'Standard entry', skip: 'Skip-the-line', vip: 'VIP access' } };
   for (const k of ['transfer', 'meal', 'ticket']) if (a[k] !== b[k]) out.push(`${lab[k][a[k]]} → ${lab[k][b[k]]}`);
+  if ((a.access === 'outside') !== (b.access === 'outside')) out.push(a.access === 'outside' ? 'Outside only → Entry included' : 'Entry included → Outside only');
   if (a.guide !== b.guide) out.push(a.guide ? 'Guide → Self-guided' : 'Self-guided → Guide');
   return out;
 }

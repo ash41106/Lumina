@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
-import { Bus, Utensils, Zap, UserRound, Clock, Award, Star, Crown, ListOrdered } from 'lucide-react';
+import { Bus, Utensils, Zap, UserRound, Clock, Award, Star, Crown, ListOrdered, DoorOpen } from 'lucide-react';
 import { Card, SupplierChip, fmt, pct } from '../components/ui';
 import { CITIES } from '../engine/generator';
 import { rankExperiences, rankAttractionsLive, TOUR_PERSONAS } from '../engine/tours';
@@ -22,8 +22,9 @@ const K = { standard: null, skip: 'Skip-the-line', vip: 'VIP access' };
 function Inclusions({ inc }) {
   const items = [
     [Bus, T[inc.transfer], 'teal'], [Utensils, M[inc.meal], 'amber'], [Zap, K[inc.ticket], 'brand'], [UserRound, inc.guide ? 'Live guide' : null, 'green'],
+    [DoorOpen, inc.access === 'outside' ? 'Outside only, entry not included' : null, 'rose'],
   ].filter((x) => x[1]);
-  if (!items.length) return <span className="chip">Entry only</span>;
+  if (!items.length) return <span className="chip">{inc.access === 'entry' ? 'Entry included' : 'Entry only'}</span>;
   return <div className="tag-list">{items.map(([I, l, c]) => <span key={l} className={`chip ${c}`}><I size={11} />{l}</span>)}</div>;
 }
 

@@ -411,6 +411,26 @@ test('live attraction ranking: real signals only, a famous place confirmed by se
   assert.deepEqual(window12(new Date(Date.UTC(2026, 10, 18))), ['2025110100', '2026103100']);
 });
 
+test('access type: a package that leaves you outside is a different package; "not stated" never splits one', async () => {
+  const { readAccess, matchTours } = await import('../src/engine/tours.js');
+  assert.equal(readAccess('Grand Palace tour. Live guide. Entrance fees not included.'), 'outside');
+  assert.equal(readAccess('Taj Mahal sunrise view, exterior only'), 'outside');
+  assert.equal(readAccess("Price doesn't include admission"), 'outside');
+  assert.equal(readAccess('Tower of London Entry Ticket'), 'entry');
+  assert.equal(readAccess('Louvre tour with Skip-the-Line access'), 'entry');
+  assert.equal(readAccess('Seine River Dinner Cruise'), 'unknown');
+  const rec = (id, supplier, title, description) => ({ id, supplier, city: 'Bangkok', title, description, lat: 13.75, lng: 100.49, price: 30, images: [] });
+  const { attractions } = matchTours([
+    rec('a', 'x', 'Grand Palace Guided Tour', 'Live guide. Entrance fees not included.'),
+    rec('b', 'y', 'Grand Palace Guided Tour', 'Live guide. Entrance ticket included.'),
+    rec('c', 'z', 'Grand Palace Guided Tour', 'Live guide.'),
+  ]);
+  const vs = attractions.flatMap((t) => t.variants);
+  assert.equal(attractions.length, 1);
+  assert.equal(vs.length, 2, 'outside-only apart; "entry included" and "not stated" stay one package');
+  assert.ok(vs.some((v) => v.diff.includes('Entry included → Outside only') || v.diff.includes('Outside only → Entry included')));
+});
+
 test('live hotel ranking: positions per city from real signals, explained, with no price needed', async () => {
   const { rankHotelsLive } = await import('../src/engine/listing.js');
   const records = [

@@ -76,7 +76,7 @@ export function octoListings(product, toUsd) {
       description: clip([o.shortDescription || product.shortDescription, includes.length ? `Includes: ${includes.join('; ')}.` : '', excludes.length ? `Not included: ${excludes.join('; ')}.` : ''].filter(Boolean).join(' '), 900),
       lat: where?.lat ?? null, lng: where?.lng ?? null, images: media.slice(0, 6).map((m) => m.src), url: null, category: (product.categoryLabels || [])[0] || null,
       price: usd != null ? Math.round(usd) : null, rating: null, reviews: null, _truth: null,
-      structured: { ...inc, duration: minutes != null ? Math.round((minutes / 60) * 100) / 100 : null, cancellation },
+      structured: { ...inc, duration: minutes != null ? Math.round((minutes / 60) * 100) / 100 : null, cancellation, access: excludes.some((x) => /\b(?:entr(?:y|ance)|admission|tickets?)\b/i.test(x)) ? 'outside' : admission ? 'entry' : null },
       octo: {
         includes, excludes, admission, pickup: o.pickupRequired ? 'required' : o.pickupAvailable ? 'available' : 'none',
         cancelCutoffHours: cutoffH, instant: product.instantConfirmation ?? null, original: price?.original != null && price.currency ? Math.round(toUsd(price.original, price.currency) ?? 0) || null : null,
