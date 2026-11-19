@@ -23,8 +23,10 @@ Then open http://localhost:5173. On Windows you can double-click `run.bat` inste
 | --- | --- |
 | Hotel deduplication | Probabilistic record matching (Fellegi–Sunter) whose weights are learned without labels (EM). Candidate pairs come from a location grid plus name-token blocking. Groups merge by average linkage, so one weak link cannot join two different hotels. |
 | Room mapping | Parses any supplier room name into class, bed, view and board basis, then compares offers per standard room. |
-| Sightseeing | Matches the same attraction across suppliers, then keeps packages apart when transfer, meal, ticket type or guide differ. Compares prices with the value of inclusions removed. |
-| Ranking | Picks the best offer per hotel (price, cancellation, payment terms, supplier reliability) and ranks hotels with adjustable weights. Can learn the weights from simulated bookings (pairwise, RankNet-style). |
+| Sightseeing | Matches the same attraction across sources on every name they give it, then keeps packages apart when transfer, meal, ticket type, guide, duration or a named option differ. Cancellation terms stay on each supplier's offer, so the same visit sold refundable by one and non-refundable by another is one package with two offers. OCTO suppliers send these as structured fields; free text is read clause by clause, ignoring what a clause says is not included. Compares prices with the value of inclusions removed. |
+| Ranking | Picks the best offer per hotel (price, cancellation, payment terms, supplier reliability) and ranks hotels with adjustable weights. Can learn the weights from simulated bookings (pairwise, RankNet-style). Models trained with LightGBM LambdaMART on the public Expedia booking log are scored in the browser by a JavaScript port that matches LightGBM to 1e-9. |
+| Content and photos | Each merged hotel's record takes the best field from each source. Photos are de-duplicated by picture, not by link (SHA-1 and a perceptual hash), tiny ones are dropped, and the cover is the photo most sources agree on. Exports carry Overture GERS IDs and OpenTravel bed and meal-plan codes. |
+| Attraction ranking (live) | Orders a city's attractions by real signals only (Wikipedia coverage, how many independent sources list it, the travel guide's own picks, photo, opening hours or price) and shows why each one sits where it does. Checked against Wikipedia page views, which the ranker never reads. |
 | Supplier scorecards | Booking reliability with Bayesian credible intervals, price win rate, content quality, location error. |
 | Experience ranking | One card per attraction on the listing page, showing the package recommended for the traveller type (price after inclusions, rating, review volume, cancellation, supplier reliability). |
 | Price radar | Catches feed errors such as a slipped decimal point by comparing each price with the same room and board from other suppliers. Suspect prices are held back from comparison, ranking and routing. |
@@ -44,9 +46,13 @@ Nothing is generated. Type any city on the **Data Sources** page (or run `npm ru
 
 | Source | Supplies | Needs |
 | --- | --- | --- |
-| OpenStreetMap (Overpass) | Hotels and attractions: names, coordinates, addresses, phones, stars, amenities | nothing |
-| Wikidata (SPARQL) | Hotels and attractions: names, coordinates, photos, websites | nothing |
-| Wikivoyage (MediaWiki API) | Hotels and attractions: descriptions, addresses, phones, guide prices | nothing |
+| OpenStreetMap (Overpass) | Hotels and attractions: names and other names, coordinates, addresses, phones, stars, amenities | nothing |
+| Wikidata (SPARQL) | Hotels and attractions: names, former and alternative names, coordinates, photos, websites, Wikipedia coverage | nothing |
+| Wikivoyage (MediaWiki API) | Hotels and attractions: descriptions, addresses, phones, guide prices, the guide's own picks | nothing |
+| Overture Maps Places | Hotels and attractions with GERS IDs, confidence, names in several languages, phones, websites (GeoParquet read with DuckDB) | nothing (DuckDB is an optional dependency) |
+| Foursquare Open Source Places | Hotels and attractions, closed places removed (November 2024 snapshot) | nothing |
+| LiteAPI (Nuitee) | Hotel content plus rooms, board, cancellation deadlines, payment type, fees paid at the hotel, a public reference price | `LITEAPI_KEY`: free, self-serve sandbox key |
+| Any OCTO supplier | Tours and attractions: one listing per product option with structured inclusions, exclusions, duration, admission, pickup and cancellation cutoff | `OCTO_ENDPOINT`, `OCTO_API_KEY`: free test credentials from Ventrata |
 | TBO Holidays | Rooms, rates, cancellation policies, hotel content | `TBO_USERNAME`, `TBO_PASSWORD` |
 | Hotelbeds | Rooms, rates, cancellation, payment type; priced activities | `HOTELBEDS_API_KEY`, `HOTELBEDS_SECRET` |
 | Amadeus | Rooms, rates, cancellation, payment type | `AMADEUS_CLIENT_ID`, `AMADEUS_CLIENT_SECRET`, `AMADEUS_HOST`. Amadeus closed its free Self-Service keys on 17 July 2026, so this needs Amadeus Enterprise access. |
@@ -61,31 +67,38 @@ How live mode stays honest:
 - **Measured reliability.** After each fetch, a sample of each supplier's quotes is asked again (pre-book or rate check). The share that still holds at the same price is that supplier's reliability.
 - **Failures are contained.** Requests are rate-limited, retried with backoff and logged. If a source is down, its last good copy is kept.
 
-Limits to know about: the three pricing adapters follow the suppliers' public API references and are tested against stubbed responses, but have not been run with real credentials yet. Routing on live data is a projection, because Lumina does not place real bookings. Learning ranking weights needs real booking logs and is offered only in the simulation.
+- **Full cost compared.** Taxes and fees a supplier says are paid at the hotel are added to its price before comparison, and shown on the offer. Where a supplier gives a public reference price (LiteAPI's from Booking.com), each offer shows how far below or above it is.
+- **Record and replay.** `LUMINA_RECORD=dir` keeps every supplier answer on disk (keys, signatures, tokens and payment secrets are never written); `LUMINA_REPLAY=dir` answers from it with no keys and no network, so a demo does not depend on a test key's daily limit.
+
+Limits to know about: the pricing adapters (TBO, Hotelbeds, LiteAPI, OCTO, Amadeus) follow the suppliers' public API references and are tested against responses in that documented shape, but have not been run with real credentials yet. LiteAPI and OCTO (Ventrata) give free test keys in minutes; TBO and Hotelbeds need an account. Routing on live data is a projection, because Lumina does not place real bookings. Learning hotel ranking weights needs real booking logs: the in-app version uses simulated bookings, and `tools/ltr` trains on the public Expedia log once you download it (see Research tools).
 
 ### Measured accuracy
 
-`npm run eval` reproduces every number below. It reads a copy of the live catalogue in memory and never writes to it. Figures are from the 2026-11-18 snapshot (5 cities, 6,406 hotel listings, 3,905 attraction listings).
+`npm run eval` reproduces every number below. It reads a copy of the live catalogue in memory and never writes to it. Figures are from the 2026-11-19 snapshot: 9 cities (Dubai, Paris, London, Singapore, Bangkok, Goa, Jaipur, Delhi, Mumbai), 23,780 hotel listings from 5 sources and 16,322 attraction listings.
 
 | What | How it is checked | Result |
 | --- | --- | --- |
-| Hotel matching | Wikidata IDs the matcher never reads | precision 0.823, recall 0.937, F1 0.876 |
-| Hotel matching, hand-checked | the 147 pairs where we and Wikidata disagree, checked one by one (`tests/fixtures/hotel-adjudication.mjs`) | precision 0.979, recall 0.952, F1 0.966 |
-| Attraction matching | Wikidata IDs | precision 0.968, recall 0.847, F1 0.903 |
+| **Hotel matching across sources** (one hotel listed by different sources: the problem statement's case) | Wikidata IDs the matcher never reads, on the 892 pairs they define | precision 0.918, recall 0.961, F1 0.939 |
+| Hotel matching across sources, hand-checked | every disagreement with Wikidata checked one by one (`tests/fixtures/hotel-adjudication.mjs`, 180 verdicts; 18 newer ones not yet checked count as Wikidata says) | **precision 0.986, recall 0.966, F1 0.976** |
+| Hotel matching, all pairs | the same IDs, including pairs inside one source | precision 0.773, recall 0.960, F1 0.857 (hand-checked 0.921) |
+| Attraction matching | Wikidata IDs, 4,109 cross-referenced listings | precision 0.959, recall 0.817, F1 0.882 |
+| Review load | pairs the model is unsure of | 4,787 of 3.88 million candidate pairs |
 | Room names | 110 hand-written names, not from our generator (70 tuning + 40 held out) | 110/110 |
 | Room names, fresh | 34 more, written after tuning and scored once | **34/34** |
 | Activity texts (inclusions, "not included", duration, cancellation) | 40 hand-written listings (24 tuning + 16 held out) | 40/40 |
 | Activity texts, fresh | 16 more, written after tuning and scored once | **14/16** (94/96 fields) |
-| Human review | simulated reviewer answering the most uncertain pairs | F1 0.876 → 0.900 after 50 decisions → 0.917 after 100 |
+| Human review | simulated reviewer answering the most uncertain pairs (raw, all pairs) | F1 0.857 → 0.864 after 50 decisions → 0.868 after 100 |
 | Ranking (**simulated** bookings) | NDCG@10 on held-out sessions, 3 seeds | supplier order 0.69–0.71, cheapest first 0.73–0.89, learned 0.985–0.993 |
 
 Notes:
-- Raw Wikidata understates accuracy. Of the 112 merges Wikidata calls wrong, 99 are one hotel with two Wikidata items (for example "Conrad Bangkok" twice, 35 m apart). In the hand check, pairs we could not decide are scored as if Wikidata were right.
-- Weakest city: Bangkok, hand-checked F1 0.874. Most remaining misses are renamed hotels ("Swissôtel Nai Lert Park" became "Mövenpick BDMS"). 17 of the 31 real misses land in the review queue, so a person sees them.
+- Why "across sources" is the headline: Wikidata itself holds many re-listings of one building as separate items, above all in India (one property as "OYO 7892 Hotel Minerva Residency" and "Collection O 81647 Hotel Minerva Residency", 40 m apart). Merging them is right for a traveller but counts as an error against Wikidata IDs, so 178 of the 255 "wrong" merges are pairs inside one source. Across sources, per city (raw): Paris 0.964, Mumbai 0.952, Goa 0.952, London 0.951, Dubai 0.939, Delhi 0.919, Jaipur 1.000, Singapore 0.870, Bangkok 0.800.
+- Raw Wikidata understates accuracy across sources too: "Conrad Bangkok" twice, "Hotel 81 (Gold)" and "Hotel 81 Gold". In the hand check, pairs that could not be decided (mostly Dubai hotels that look renamed but could not be confirmed) are scored as if Wikidata were right. Real false merges found by the hand check stay in the score: The Dorchester and its sister hotel 45 Park Lane next door, two OYO houses at 24 and 30 Sussex Gardens.
+- What the larger catalogue taught the matcher: a phone number given by four or more differently named listings is a central reservations line (OYO's call centre had chained 17 Goa homes into one); a website is compared by registrable domain (conradhotels3.hilton.com is hilton.com); a pin contradicted by a shared phone no longer vetoes a merge; a name is also compared without its operator suffix (", Firmdale Hotels"); pairs blocking never compared are scored with the learned weights instead of being assumed different.
+- Remaining misses are mostly exact names 100–250 m apart (an imprecise Wikidata pin), which the independence assumption of Fellegi–Sunter scores too low; they sit in the review queue. Attraction misses are mostly translations no source links ("Museum of Mankind" and "Musée de l'Homme").
 - The first held-out room and activity sets were looked at once, to fix two misses, so they are not fully unseen any more. That is why the fresh sets exist. Their two activity misses ("One-hour" written as a word, "Skip the ticket queue") are left unfixed on purpose, so the score stays honest.
 - Images: the same Commons photo arrives under different link forms. Lumina keeps one per file, and drops links that are not pictures (a Commons category page).
 - Feeding review decisions back into the learned weights was tried. It gave the same F1 as applying the decisions directly, so it was not kept.
-- Learning the hotel weights takes about 0.5 s for 6,406 listings, and 413 of 656,487 candidate pairs go to human review.
+- Learning the hotel weights takes about 2.7 s for 23,780 listings.
 
 ### Simulation
 
@@ -106,6 +119,18 @@ Five generated supplier feeds with different naming styles, typos, wrong coordin
 Measured 2026-11-18 (`npm run bench` and `npm run bench -- 100000 200000`). Time grows linearly with size; memory is about 1 GB at 200k listings.
 
 `npm run bench -- live` does the same on the live catalogue stored on your machine, and `GET /api/feeds/summary` runs the engine on the server and returns the result.
+
+## Research tools
+
+| Command | What it does | Needs |
+| --- | --- | --- |
+| `npm run images` | Downloads each catalogue photo once and stores its size, SHA-1 and perceptual hash, so duplicates and tiny photos can be dropped | network |
+| `npm run rank-eval` | Scores the live attraction order against 12 months of English Wikipedia page views (NDCG), next to Wikipedia-coverage-only and random orders | network |
+| `python tools/ltr/train_expedia.py train.csv` | LightGBM LambdaMART on the Expedia ICDM 2013 booking log (NDCG@38 against the log's own order) and exports the model for the JavaScript scorer | `train.csv` from kaggle.com/c/expedia-personalized-sort |
+| `python tools/ltr/price_effect.py train.csv` | Effect of being cheaper than competitors on booking, measured only on searches Expedia shuffled at random (logit, standard errors clustered by search) | the same file |
+| `npm run fsq-bench` | Lumina's matcher on the Foursquare Location Matching benchmark (mean IoU) | `train.csv` from that Kaggle competition |
+| `python tools/splink_baseline.py` | The same hotels matched by Splink 4, scored by the same rules (`eval --clusters`) | Python packages in `tools/requirements.txt` |
+| `npm run llm-review` | Asks Claude to judge only the pairs in the review band; dry run by default, prints the cost first | `ANTHROPIC_API_KEY` |
 
 ## Deploy
 
@@ -138,7 +163,7 @@ With the app running, `node tools/create-user.mjs <email> <password> "Full Name"
 ## Tests
 
 ```bash
-npm test            # engine, API, live-feed, pricing-supplier and hand-labelled corpus tests (no network needed)
+npm test            # engine, API, live-feed, supplier (TBO, Hotelbeds, LiteAPI, OCTO, Amadeus) and hand-labelled corpus tests (no network)
 npm run eval        # every accuracy number in this README, on the live catalogue and the hand-labelled sets
 npm run test:e2e    # real-browser test; needs the app running and Chrome or Edge installed
 ```
@@ -151,6 +176,6 @@ src/pages/      landing, auth, and the workspace pages
 server/         accounts + workspace API (Node, built-in SQLite)
 server/feeds/   live ingestion: one adapter per source, rate limiting, currency conversion, quote rechecks
 tests/          engine, API and browser tests
-tools/          city ingestion, benchmark, command-line user creation
+tools/          ingestion, evaluation, benchmark, photo analysis, research tools (ltr/, Splink, LLM review)
 public/data/    real-hotel dataset
 ```
