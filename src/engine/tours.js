@@ -181,7 +181,12 @@ export function matchTours(recs, threshold = 0.74) {
   const isPlace = (r) => r.price == null && r.lat != null && !r.structured;
   const parsed = recs.map((r) => ({ r, place: isPlace(r), p: parseTour(r) }));
   for (const x of parsed) {
-    if (x.place) x.pl = parsePlace(x.r);
+    if (x.place) {
+      x.pl = parsePlace(x.r);
+      // Other names a source gives the place (the local-language name, a former or official name): "Discovery Palace"
+      // is listed by another source as "Palais de la Découverte".
+      x.alts = (Array.isArray(x.r.aliases) ? x.r.aliases.slice(0, 4) : []).map((n) => parsePlace({ ...x.r, title: n })).filter((p) => p.core.length && p.kindKey !== undefined);
+    }
     x.tri = trigrams([...x.p.core].sort().join(' '));
     x.words = new Set(tokenize(x.r.title));
   }
@@ -215,6 +220,15 @@ export function matchTours(recs, threshold = 0.74) {
         // "National Gallery" and "National Portrait Gallery", share words but are different places.
         const how = A.pl.kindKey === B.pl.kindKey ? alignPlaces(A.pl.core, B.pl.core) : null;
         if (how && dist <= (named(A.pl) ? FAR_NAMED : FAR_PLAIN)) { link(ids[a], ids[b], how === 'same' ? 8 : 6); continue; }
+        // The same, through another name either source gives (both names must be distinctive on their own).
+        if (A.alts.length || B.alts.length) {
+          let viaAlias = false;
+          for (const pa of [A.pl, ...A.alts]) for (const pb of [B.pl, ...B.alts]) {
+            if (viaAlias || (pa === A.pl && pb === B.pl) || pa.kindKey !== pb.kindKey || !alignPlaces(pa.core, pb.core)) continue;
+            if (pa.core.length >= 2 || (df.get(pa.core[0]) || 0) <= 3) viaAlias = dist != null && dist <= FAR_NAMED;
+          }
+          if (viaAlias) { link(ids[a], ids[b], 6); continue; }
+        }
         // One name is the other plus a word or a kind of place, close by: "Ham House" / "Ham House & Garden",
         // "Centre Pompidou" / "Centre Georges Pompidou". The shorter name must be distinctive on its own.
         // Exactly one kind of addition: either one more name word ("Centre Georges Pompidou") or more place types

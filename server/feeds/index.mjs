@@ -222,7 +222,7 @@ export function createFeeds({ db, env = process.env, fetchImpl, minGapMs, sleep,
         });
       } else {
         tourRecords.push({
-          id, supplier: row.source, city, title: d.title, description: d.description || '', lat: d.lat, lng: d.lng, images: d.images || [], url: d.url || null,
+          id, supplier: row.source, city, title: d.title, aliases: Array.isArray(d.aliases) && d.aliases.length ? d.aliases : undefined, description: d.description || '', lat: d.lat, lng: d.lng, images: d.images || [], url: d.url || null,
           category: d.category || null, hours: d.hours || null, priceNote: d.priceNote || null, structured: d.structured || null,
           price: d.price ?? null, rating: d.rating ?? null, reviews: d.reviews ?? null, _truth: d._truth || null, gers: d.gers || null,
           sitelinks: d.sitelinks ?? null, wiki: d.wiki || null, confidence: d.confidence ?? null, octo: d.octo || null,
