@@ -17,6 +17,7 @@
     "llm-review": "node --max-old-space-size=6000 tools/llm-review.mjs",
     "fsq-bench": "node --max-old-space-size=8000 tools/fsq-benchmark.mjs",
     "images": "node tools/images.mjs",
+    "doctor": "node tools/doctor.mjs",
     "rank-eval": "node --max-old-space-size=6000 tools/attraction-rank-eval.mjs"
   },
   "dependencies": {

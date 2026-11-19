@@ -125,6 +125,7 @@ Measured 2026-11-18 (`npm run bench` and `npm run bench -- 100000 200000`). Time
 
 | Command | What it does | Needs |
 | --- | --- | --- |
+| `npm run doctor` | Lists every source as live, replaying recorded answers, or off with the variable to set. `-- --probe Dubai` fetches Dubai from every keyed supplier into a throwaway in-memory database and shows counts, a sample offer and how many re-quotes still hold | network for `--probe` |
 | `npm run images` | Downloads each catalogue photo once and stores its size, SHA-1 and perceptual hash, so duplicates and tiny photos can be dropped | network |
 | `npm run rank-eval` | Scores the live attraction order against 12 months of English Wikipedia page views (NDCG), next to Wikipedia-coverage-only and random orders | network |
 | `python tools/ltr/train_expedia.py train.csv` | LightGBM LambdaMART on the Expedia ICDM 2013 booking log (NDCG@38 against the log's own order) and exports the model for the JavaScript scorer | `train.csv` from kaggle.com/c/expedia-personalized-sort |

@@ -39,7 +39,7 @@ In the live data, one Mumbai hotel arrives as "OYO 7892 Hotel Minerva Residency"
 
 ## Turning simulated into real (minutes, free)
 
-1. **LiteAPI sandbox key** (dashboard.liteapi.travel): `LITEAPI_KEY` in `.env`, then `npm run ingest -- Dubai`. Real rooms, board, cancellation, payment type and reference prices.
+1. **LiteAPI sandbox key** (dashboard.liteapi.travel): `LITEAPI_KEY` in `.env`, check it with `npm run doctor -- --probe Dubai` (nothing is stored), then `npm run ingest -- Dubai`. Real rooms, board, cancellation, payment type and reference prices.
 2. **OCTO test credentials** (dashboard.ventrata.com/octo/signup): `OCTO_ENDPOINT` and `OCTO_API_KEY`. Real tour options with structured inclusions and cancellation cutoffs.
 3. **Record once, demo offline:** run the ingest with `LUMINA_RECORD=tools/out/tape`, then start the demo with `LUMINA_REPLAY=tools/out/tape`. No keys or network needed on stage.
 4. **Expedia booking log** (kaggle.com/c/expedia-personalized-sort, `train.csv`): `python tools/ltr/train_expedia.py train.csv` gives a ranker trained on real bookings, and `price_effect.py` measures how much being cheaper than competitors moves bookings.
