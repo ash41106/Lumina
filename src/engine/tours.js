@@ -439,12 +439,16 @@ export function rankExperiences(attractions, city, reliability, w) {
  *   photo         at least one photo is available
  *   info          opening hours, price or a description are known
  */
+// Weights measured, not guessed (tools/attraction-rank-eval.mjs, 2026-11-19, against 12 months of English Wikipedia
+// page views in 8 cities). Leave-one-city-out tuning put notability first in every fold: held-out NDCG@10 0.946,
+// against 0.901 for the earlier hand-set 0.4/0.25/0.15/0.1/0.1. The other four stay as small tie-breakers because
+// they are what orders the many places no Wikipedia covers (notability 0), which page views cannot score.
 export const LIVE_SIGNALS = [
-  { key: 'notability', label: 'Covered by many Wikipedias', weight: 0.4 },
-  { key: 'confirmation', label: 'Listed by several sources', weight: 0.25 },
-  { key: 'guide', label: 'Recommended by a travel guide', weight: 0.15 },
-  { key: 'photo', label: 'Has a photo', weight: 0.1 },
-  { key: 'info', label: 'Hours, price or description known', weight: 0.1 },
+  { key: 'notability', label: 'Covered by many Wikipedias', weight: 0.85 },
+  { key: 'confirmation', label: 'Listed by several sources', weight: 0.03 },
+  { key: 'guide', label: 'Recommended by a travel guide', weight: 0.03 },
+  { key: 'photo', label: 'Has a photo', weight: 0.03 },
+  { key: 'info', label: 'Hours, price or description known', weight: 0.06 },
 ];
 
 export function liveSignals(a, maxSitelinks = 1, maxSources = 1) {

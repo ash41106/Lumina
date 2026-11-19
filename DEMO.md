@@ -10,7 +10,7 @@ In the live data, one Mumbai hotel arrives as "OYO 7892 Hotel Minerva Residency"
 
 | Step | Result on live open data (OpenStreetMap, Wikidata, Wikivoyage, Overture Maps, Foursquare: Dubai, Paris, London, Singapore, Bangkok, Goa, Jaipur, Delhi, Mumbai) |
 | --- | --- |
-| Hotel de-duplication | 23,750 listings → 16,326 hotels. **7,424 duplicate listings removed (31%)**. 4,234 hotels confirmed by 2+ sources. **5.8 s** for the whole run. |
+| Hotel de-duplication | 23,750 listings → 16,331 hotels. **7,419 duplicate listings removed (31%)**. 4,235 hotels confirmed by 2+ sources. **5.8 s** for the whole run. |
 | Accuracy where it matters | One hotel listed by different sources: hand-checked **F1 0.979** (precision 0.988, recall 0.970). Raw Wikidata IDs say 0.938, because Wikidata lists many hotels twice. |
 | India | Across sources: Jaipur 1.000, Mumbai 0.952, Goa 0.952, Delhi 0.919 (raw). OYO's re-listings of one property are merged; its call-centre number is recognised and ignored. |
 | No training data needed | Learns how much name, distance, address, phone and website count from the feeds themselves, in **2.7 s**. |
