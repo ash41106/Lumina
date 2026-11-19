@@ -7,7 +7,7 @@ import { parseTour, sigOf, rankExperiences, TOUR_PERSONAS } from '../src/engine/
 import { flagPrices } from '../src/engine/anomaly.js';
 import { simulateRouting, routePlan, applyScenario, catalogueStats } from '../src/engine/routing.js';
 import { ask, parseQuery } from '../src/engine/ask.js';
-import { jaroWinkler, haversine, nameTokens } from '../src/engine/text.js';
+import { jaroWinkler, haversine, nameTokens, houseNumbers, editWithin } from '../src/engine/text.js';
 import { runPipeline, resolveEntities, supplierScorecards, pairKey, entityId, overridesForRun } from '../src/engine/pipeline.js';
 import { learnToRank, buildListing, PERSONAS } from '../src/engine/ranking.js';
 import { hotelMapping, roomMapping, toCsv } from '../src/engine/export.js';
@@ -492,4 +492,20 @@ test('photos: dHash survives resizing and brightness, tells different photos apa
   assert.match(g.images[0], /Palm\.jpg/, 'the photo two sources chose is the cover');
   assert.deepEqual([g.imageStats.nearDup, g.imageStats.tooSmall], [1, 1]);
   assert.equal(goldenRecord(recs, [0, 1], {}).images.length, 4, 'without photo facts nothing is merged or dropped');
+});
+
+test('a road number is not a house number; a close spelling is at most two edits', () => {
+  assert.deepEqual(houseNumbers('A-103, Road no 4, Delhi, 110037'), ['103']);
+  assert.deepEqual(houseNumbers('No. 12 Al Rigga Road'), ['12']);
+  assert.deepEqual(houseNumbers('Street 12, Al Barsha'), []);
+  assert.equal(editWithin('radison', 'radisson', 2), true);
+  assert.equal(editWithin('aerotech', 'aeropath', 2), false);
+  // Two airport hotels on the same road, 220 m apart, with names that only share their first letters.
+  const [a, b] = prepare([
+    { id: 'a', supplier: 'overture', name: 'Capital O Hotel AEROTECH', city: 'Delhi', address: 'Plot No A-150, Road No.4, Mahipalpur, Delhi, 110037', lat: 28.5502, lng: 77.1303 },
+    { id: 'b', supplier: 'overture', name: 'Hotel Aeropath', city: 'Delhi', address: 'Road no 4, RZA-103, near IGI Road, Delhi, 110037', lat: 28.5492, lng: 77.1284 },
+  ]);
+  const c = compare(a, b);
+  assert.equal(c.guard, 'name');
+  assert.notEqual(c.lv.addr, 0);
 });

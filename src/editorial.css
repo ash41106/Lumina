@@ -290,3 +290,37 @@
 @media (max-width: 900px) {
   .nav-scroll { flex-direction: row; overflow: visible; flex: none; margin: 0; padding: 0; }
 }
+
+/* Live Feed: arriving listings, the catalogue card they fold into, and the city on a real map */
+.live-intro { padding: 12px 16px; border-radius: 12px; background: var(--surface-2); border: 1px solid var(--line2); font-size: 14px; line-height: 1.55; color: var(--ink2); }
+.live-intro b { color: var(--ink); }
+.live-cols { grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr); align-items: start; }
+@media (max-width: 1100px) { .live-cols { grid-template-columns: minmax(0, 1fr); } }
+.live-log { display: flex; flex-direction: column; gap: 6px; }
+.live-row { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 10px; align-items: center; padding: 9px 11px; border-radius: 10px; background: var(--surface-2); border: 1px solid var(--line2); }
+.live-row.dup { border-color: var(--green-line); background: var(--green-bg); }
+.live-row .live-tag { grid-column: 1 / -1; justify-self: start; }
+.live-name { font-weight: 600; font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.live-tag { font-size: 12px; color: var(--muted); background: none; border: 0; padding: 0; display: inline-flex; align-items: center; gap: 4px; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.live-tag.dup { color: var(--green-fg); font-weight: 600; cursor: pointer; }
+:root[data-theme='light'] .live-tag.dup { color: #047857; }
+.live-tag.dup:hover { text-decoration: underline; }
+.spot { margin-top: 10px; border: 1px solid var(--line); border-radius: 14px; padding: 14px; background: var(--surface); }
+.spot-name { font-size: 19px; font-weight: 700; letter-spacing: -0.01em; }
+.spot-body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 260px); gap: 12px; margin-top: 12px; align-items: start; }
+@media (max-width: 760px) { .spot-body { grid-template-columns: minmax(0, 1fr); } }
+.spot-list { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.spot-item { display: flex; flex-direction: column; gap: 4px; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--line2); min-width: 0; }
+.spot-meta { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.map-tiles.dark { filter: invert(1) hue-rotate(180deg) brightness(0.85) contrast(0.9); }
+.spot-item.new { border-color: var(--green-line); background: var(--green-bg); }
+.spot-map { width: 100%; height: auto; display: block; border-radius: 10px; border: 1px solid var(--line2); background: var(--surface-2); }
+.spot-why { margin-top: 12px; font-size: 13.5px; line-height: 1.55; color: var(--ink2); }
+.spot-why b { color: var(--ink); }
+.live-merges { display: flex; flex-direction: column; gap: 4px; }
+.live-merge { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 7px 10px; border-radius: 9px; border: 1px solid var(--line2); background: none; color: inherit; cursor: pointer; text-align: left; min-width: 0; }
+.live-merge:hover { background: var(--surface-2); }
+.sdot { display: inline-block; width: 9px; height: 9px; border-radius: 99px; flex: none; }
+.live-focus { stroke: var(--rose); }
+.map-credit { font-size: 10px; fill: #555; paint-order: stroke; stroke: rgba(255, 255, 255, 0.7); stroke-width: 3px; }
+:root:not([data-theme='light']) .map-credit { fill: #bbb; stroke: rgba(0, 0, 0, 0.6); }

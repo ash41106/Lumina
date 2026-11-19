@@ -110,9 +110,30 @@ export function houseNumbers(addr) {
   while ((m = re.exec(s)) && out.length < 4) {
     const before = s.slice(Math.max(0, m.index - 12), m.index + m[1].length);
     if (/(?:box|b\.?p\.?|floor|level|suite|unit|room|apt|km|soi|moo|lot|block|blk|no\.?\s?po)\s*#?\s*$/.test(before) && !/\bno\.?\s*$/.test(before)) continue;
+    // A number that names the road, not the building: "Road no 4", "Sector 21", "Street 12", "Gali 3", "NH 8".
+    if (/\b(?:road|rd|street|st|lane|ln|sector|sec|phase|gali|marg|avenue|ave|highway|hwy|nh|cross|main)\.?\s*(?:no\.?|number|#)?\s*$/.test(before)) continue;
     if (!out.includes(m[2])) out.push(m[2]);
   }
   return out;
+}
+
+/** True when a and b are at most k edits apart (insert, delete, substitute, or swap two neighbours). */
+export function editWithin(a, b, k) {
+  if (Math.abs(a.length - b.length) > k) return false;
+  let prev2 = null, prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    let best = i;
+    for (let j = 1; j <= b.length; j++) {
+      let v = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      if (prev2 && i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) v = Math.min(v, prev2[j - 2] + 1);
+      cur.push(v);
+      if (v < best) best = v;
+    }
+    if (best > k) return false;
+    prev2 = prev; prev = cur;
+  }
+  return prev[b.length] <= k;
 }
 
 /** A website address reduced to what identifies the page: host and path, without scheme, "www", language folder or query. */

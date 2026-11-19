@@ -1,7 +1,7 @@
 // Probabilistic hotel entity resolution (Fellegi–Sunter). Weights are learned without labels (EM), inside a small
 // set of domain rules that the learning is not allowed to argue with: a clearly different name, a hotel against
 // serviced apartments, or two places kilometres apart with nothing else in common are never the same property.
-import { hotelTokens, addrTokens, TYPE_WORDS, softSim, trigrams, jaroWinkler, haversine, digits, houseNumbers, urlKey, propertyKind, cleanHotelName, imageKey, imageUrl } from './text.js';
+import { hotelTokens, addrTokens, TYPE_WORDS, softSim, trigrams, jaroWinkler, editWithin, haversine, digits, houseNumbers, urlKey, propertyKind, cleanHotelName, imageKey, imageUrl } from './text.js';
 import { makeRng } from './random.js';
 import { hamming, photoQuality, metaKeyOf, MIN_SIDE, SAME_PHOTO_BITS } from './imageHash.js';
 
@@ -173,7 +173,8 @@ function fuzzyToken(lex, x, y) {
   if (lex.numeric[x] || lex.numeric[y] || lex.len[x] < 4 || lex.len[y] < 4 || lex.first[x] !== lex.first[y] || Math.abs(lex.len[x] - lex.len[y]) > 2) return false;
   const key = x < y ? x * lex.V + y : y * lex.V + x;
   let hit = lex.jw.get(key);
-  if (hit === undefined) { hit = jaroWinkler(lex.words[x], lex.words[y]) >= 0.9; lex.jw.set(key, hit); }
+  // Close in spelling AND at most two edits apart: "Radison"/"Radisson", not "Aerotech"/"Aeropath" (same start, another word).
+  if (hit === undefined) { hit = jaroWinkler(lex.words[x], lex.words[y]) >= 0.9 && editWithin(lex.words[x], lex.words[y], 2); lex.jw.set(key, hit); }
   return hit;
 }
 
