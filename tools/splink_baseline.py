@@ -28,16 +28,29 @@ def clean(s):
     return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9 ]", " ", s)).strip() or None
 
 
-def site(u):
-    m = re.match(r"^https?://(?:www\.)?([^/?#]+)", str(u or "").lower())
-    return m.group(1) if m else None
+def page(u):
+    """Host and path, without query, language prefix or trailing slash: one hotel's own page."""
+    m = re.match(r"^https?://(?:www\.|m\.)?([^/?#]+)([^?#]*)", str(u or "").lower())
+    if not m:
+        return None
+    path = re.sub(r"^/[a-z]{2}(?:[-_][a-z]{2})?(?=/|$)", "", m.group(2)).rstrip("/")
+    return m.group(1) + path
 
 
 def main(src, out):
     df = pd.read_csv(src, dtype={"phone": str, "unique_id": str})
     df["name"] = df["name"].map(clean)
     df["address"] = df["address"].map(clean)
-    df["url"] = df["url"].map(site)
+    # The same two clean-ups Lumina applies, so neither matcher is fed evidence that chains different hotels:
+    # a phone given by 4+ differently named listings is a central reservations line, and a bare home page shared
+    # by several listings is a chain's or a booking site's, not the hotel's own page.
+    names_per_phone = df.dropna(subset=["phone"]).groupby("phone")["name"].nunique()
+    df.loc[df["phone"].isin(names_per_phone[names_per_phone >= 4].index), "phone"] = None
+    df["url"] = df["url"].map(page)
+    bare = df["url"].dropna()
+    bare = bare[~bare.str.contains("/")]
+    shared = bare.value_counts()
+    df.loc[df["url"].isin(shared[shared > 2].index), "url"] = None
     df["name_start"] = df["name"].map(lambda s: (s or "")[:4] or None)
     df["lat_cell"] = (df["lat"] / 0.012).round().astype(int)
     df["lng_cell"] = (df["lng"] / 0.012).round().astype(int)

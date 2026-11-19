@@ -81,6 +81,7 @@ Limits to know about: the pricing adapters (TBO, Hotelbeds, LiteAPI, OCTO, Amade
 | **Hotel matching across sources** (one hotel listed by different sources: the problem statement's case) | Wikidata IDs the matcher never reads, on the 892 pairs they define | precision 0.918, recall 0.961, F1 0.939 |
 | Hotel matching across sources, hand-checked | every disagreement with Wikidata checked one by one (`tests/fixtures/hotel-adjudication.mjs`, 180 verdicts; 18 newer ones not yet checked count as Wikidata says) | **precision 0.986, recall 0.966, F1 0.976** |
 | Hotel matching, all pairs | the same IDs, including pairs inside one source | precision 0.773, recall 0.960, F1 0.857 (hand-checked 0.921) |
+| Baseline: Splink 4 on the same listings | the same IDs and rules (`tools/splink_baseline.py`, standard setup from Splink's documentation, given the same clean-up of shared phones and chain websites, not tuned) | across sources precision 0.794, recall 0.250, F1 0.380, against Lumina's raw 0.939 |
 | Attraction matching | Wikidata IDs, 4,109 cross-referenced listings | precision 0.959, recall 0.817, F1 0.882 |
 | Review load | pairs the model is unsure of | 4,787 of 3.88 million candidate pairs |
 | Room names | 110 hand-written names, not from our generator (70 tuning + 40 held out) | 110/110 |
