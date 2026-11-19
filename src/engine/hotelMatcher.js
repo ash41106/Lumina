@@ -107,6 +107,20 @@ export function prepare(records) {
       alts.push({ _core: core, _tid: Int32Array.from(core, idOf) });
     }
     r._alts = alts.length ? alts.slice(0, 4) : null;
+    r._toks = toks;
+  }
+  // A brand written as one word with its kind of property ("Newhotel Roblin", "Motelone") is the same name as
+  // "New Hotel Roblin": when another listing uses the joined word, it becomes one more name of this listing.
+  for (const r of records) {
+    const toks = r._toks;
+    delete r._toks;
+    for (let k = 0; k + 1 < toks.length; k++) {
+      if (TYPE_WORDS.has(toks[k]) || !TYPE_WORDS.has(toks[k + 1]) || !vocab.has(toks[k] + toks[k + 1])) continue;
+      const core = coreOf([...toks.slice(0, k), toks[k] + toks[k + 1], ...toks.slice(k + 2)]);
+      if (core.join(' ') === r._core.join(' ')) continue;
+      (r._alts ||= []).push({ _core: core, _tid: Int32Array.from(core, idOf) });
+      r._alts = r._alts.slice(0, 5);
+    }
     const ids = new Set(r._tid);
     if (r._alts) for (const v of r._alts) for (const id of v._tid) ids.add(id);
     for (const id of ids) df[id]++;

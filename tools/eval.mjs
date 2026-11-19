@@ -52,7 +52,7 @@ async function liveCatalogue() {
   const { createFeeds } = await import('../server/feeds/index.mjs');
   const src = new DatabaseSync(file, { readOnly: true });
   const mem = new DatabaseSync(':memory:');
-  for (const t of ['feed_cities', 'feed_records', 'feed_runs', 'feed_rechecks', 'feed_fx']) {
+  for (const t of ['feed_cities', 'feed_records', 'feed_runs', 'feed_rechecks', 'feed_fx', 'image_meta']) {
     const ddl = src.prepare('SELECT sql FROM sqlite_master WHERE name = ?').get(t)?.sql;
     if (!ddl) continue;
     mem.exec(ddl);
