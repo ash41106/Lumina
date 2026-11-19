@@ -4,6 +4,7 @@ import { Search, MapPin, Star, Phone, SlidersHorizontal, ExternalLink, Download 
 import { hotelMapping, roomMapping, toCsv, gersOf } from '../engine/export';
 import { Card, SupplierChip, hue, initials, fmt, pct } from '../components/ui';
 import { FEATURES } from '../engine/hotelMatcher';
+import { rankHotelsLive } from '../engine/listing';
 import { CITIES, SUPPLIER_BY_ID } from '../engine/generator';
 
 function Waterfall({ edge, prior }) {
@@ -98,11 +99,17 @@ export default function Hotels({ run, resolved, threshold, setThreshold, overrid
   const [q, setQ] = useState('');
   const [city, setCity] = useState('All');
   const [onlyMulti, setOnlyMulti] = useState(true);
-  const list = useMemo(() => resolved.entities
-    .filter((e) => (city === 'All' || e.golden.city === city) && (!onlyMulti || e.ids.length > 1) && (!q || e.golden.name.toLowerCase().includes(q.toLowerCase()) || e.ids.some((i) => records[i].name.toLowerCase().includes(q.toLowerCase()))))
-    // Hotels confirmed by the most independent sources first: ten outlines of one building from a single source
-    // say less than three suppliers agreeing.
-    .sort((a, b) => b.suppliers.length - a.suppliers.length || b.ids.length - a.ids.length), [resolved, city, onlyMulti, q, records]);
+  // Listing-page order from real signals (Wikipedia coverage, independent sources, guide pick, stars, content), so
+  // ten outlines of one building from a single source never outrank a hotel three sources agree on.
+  const ranked = useMemo(() => rankHotelsLive(resolved.entities, records), [resolved, records]);
+  const rankOf = useMemo(() => {
+    const m = new Map(), perCity = new Map();
+    for (const x of ranked) { const c = x.entity.golden.city; const n = (perCity.get(c) || 0) + 1; perCity.set(c, n); m.set(x.entity.id, { ...x, pos: n }); }
+    return m;
+  }, [ranked]);
+  const list = useMemo(() => ranked.map((x) => x.entity)
+    .filter((e) => (city === 'All' || e.golden.city === city) && (!onlyMulti || e.ids.length > 1) && (!q || e.golden.name.toLowerCase().includes(q.toLowerCase()) || e.ids.some((i) => records[i].name.toLowerCase().includes(q.toLowerCase())))),
+  [ranked, city, onlyMulti, q, records]);
   const [selId, setSelId] = useState(null);
   const sel = list.find((e) => e.id === selId) || list[0];
   const edges = useMemo(() => {
@@ -135,7 +142,7 @@ export default function Hotels({ run, resolved, threshold, setThreshold, overrid
               <div className="avatar" style={{ background: hue(e.golden.name) }}>{initials(e.golden.name)}</div>
               <div style={{ minWidth: 0, flex: 1 }}>
                 <div style={{ fontWeight: 600, fontSize: 13.5, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{e.golden.name}</div>
-                <div className="small dim">{e.golden.city}{e.golden.stars ? ` · ${e.golden.stars}★` : ''} · {e.ids.length} listing{e.ids.length > 1 ? 's' : ''}</div>
+                <div className="small dim">#{rankOf.get(e.id)?.pos} in {e.golden.city}{e.golden.stars ? ` · ${e.golden.stars}★` : ''} · {e.ids.length} listing{e.ids.length > 1 ? 's' : ''}</div>
               </div>
               <div className="sup-dots">{e.suppliers.map((s) => <i key={s} style={{ background: SUPPLIER_BY_ID[s].color }} />)}</div>
             </motion.div>
@@ -161,6 +168,21 @@ export default function Hotels({ run, resolved, threshold, setThreshold, overrid
                     {gersOf(records, sel.ids) && <span className="mono" title="Overture's Global Entity Reference System ID: a stable, open ID for this place, carried in the export" data-testid="gers-id">GERS {gersOf(records, sel.ids).slice(0, 8)}…</span>}
                   </div>
                   <p className="small" style={{ lineHeight: 1.6, color: 'var(--ink2)' }}>{sel.golden.description}</p>
+                  {rankOf.get(sel.id) && (
+                    <details className="small" style={{ margin: '6px 0' }} data-testid="hotel-rank-why">
+                      <summary style={{ cursor: 'pointer' }}><b>#{rankOf.get(sel.id).pos} in {sel.golden.city}</b> · why this position</summary>
+                      <div style={{ marginTop: 6 }}>
+                        {rankOf.get(sel.id).parts.map((p) => (
+                          <div key={p.key} className="row" style={{ gap: 8 }}>
+                            <span style={{ width: 230 }}>{p.label}</span>
+                            <span className="mono dim" style={{ width: 54 }}>{pct(p.value, 0)}</span>
+                            <span className="mono">+{p.adds.toFixed(3)}</span>
+                          </div>
+                        ))}
+                        <div className="dim" style={{ marginTop: 4 }}>{rankOf.get(sel.id).signals._sitelinks} Wikipedia editions · {rankOf.get(sel.id).signals._sources} independent sources. Live prices, cancellation and supplier reliability join the order once a pricing supplier is connected.</div>
+                      </div>
+                    </details>
+                  )}
                   <div className="tag-list">{sel.golden.amenities.slice(0, 10).map((a) => <span key={a.a} className="chip">{a.a}<span className="dim">×{a.votes}</span></span>)}</div>
                   {sel.golden.priceNote && <div className="small dim" style={{ marginTop: 8 }}>Guide price (Wikivoyage, not a live rate): {sel.golden.priceNote}</div>}
                   <div className="row small" style={{ marginTop: 10, gap: 14 }}>

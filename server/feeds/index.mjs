@@ -219,6 +219,7 @@ export function createFeeds({ db, env = process.env, fetchImpl, minGapMs, sleep,
           id, supplier: row.source, city, name: d.name, aliases: Array.isArray(d.aliases) && d.aliases.length ? d.aliases : undefined, lat: d.lat, lng: d.lng, address: d.address || null, phone: d.phone || null,
           stars: d.stars || null, rating: d.rating || null, amenities: d.amenities || [], images: d.images || [], description: d.description || '',
           url: d.url || null, priceNote: d.priceNote || null, offers: d.offers || [], _truth: d._truth || null, gers: d.gers || null,
+          sitelinks: d.sitelinks ?? null, wiki: d.wiki || null,
         });
       } else {
         tourRecords.push({

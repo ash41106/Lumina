@@ -411,6 +411,29 @@ test('live attraction ranking: real signals only, a famous place confirmed by se
   assert.deepEqual(window12(new Date(Date.UTC(2026, 10, 18))), ['2025110100', '2026103100']);
 });
 
+test('live hotel ranking: positions per city from real signals, explained, with no price needed', async () => {
+  const { rankHotelsLive } = await import('../src/engine/listing.js');
+  const records = [
+    { supplier: 'wikidata', sitelinks: 40 }, { supplier: 'wikivoyage' }, { supplier: 'osm' }, // 0-2: a famous hotel
+    { supplier: 'overture' }, { supplier: 'overture' }, // 3-4: one source listing it twice
+    { supplier: 'osm' }, // 5: bare pin, but five stars and full content
+    { supplier: 'osm' }, // 6: another city
+  ];
+  const ent = (id, ids, city, golden = {}) => ({ id, ids, golden: { city, images: [], ...golden } });
+  const r = rankHotelsLive([
+    ent('dup', [3, 4], 'X'),
+    ent('famous', [0, 1, 2], 'X', { stars: 4, images: ['p'], phone: '1', url: 'u', address: 'a' }),
+    ent('lux', [5], 'X', { stars: 5, images: ['p'], phone: '1', url: 'u', address: 'a' }),
+    ent('other', [6], 'Y'),
+  ], records);
+  assert.deepEqual(r.filter((x) => x.entity.golden.city === 'X').map((x) => x.entity.id), ['famous', 'lux', 'dup'], 'two listings from one source are not two confirmations');
+  assert.equal(r.find((x) => x.entity.id === 'dup').signals.confirmation, 0);
+  assert.equal(r.find((x) => x.entity.id === 'other').signals.confirmation, 0, 'normalised within its own city');
+  const top = r[0];
+  assert.ok(Math.abs(top.s - top.parts.reduce((s, p) => s + p.adds, 0)) < 1e-12, 'the explanation adds up to the score');
+  assert.deepEqual([top.signals._sitelinks, top.signals._sources], [40, 3]);
+});
+
 test('photos: dHash survives resizing and brightness, tells different photos apart, and golden records drop copies and tiny pictures', async () => {
   const { dhashRgba, hamming } = await import('../src/engine/imageHash.js');
   const { goldenRecord } = await import('../src/engine/hotelMatcher.js');
