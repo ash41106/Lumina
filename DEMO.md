@@ -10,12 +10,12 @@ In the live data, one Mumbai hotel arrives as "OYO 7892 Hotel Minerva Residency"
 
 | Step | Result on live open data (OpenStreetMap, Wikidata, Wikivoyage, Overture Maps, Foursquare: Dubai, Paris, London, Singapore, Bangkok, Goa, Jaipur, Delhi, Mumbai) |
 | --- | --- |
-| Hotel de-duplication | 23,780 listings → 16,383 hotels. **7,397 duplicate listings removed (31%)**. 4,219 hotels confirmed by 2+ sources. **4.6 s** for the whole run. |
-| Accuracy where it matters | One hotel listed by different sources: hand-checked **F1 0.976** (precision 0.986, recall 0.966). Raw Wikidata IDs say 0.939, because Wikidata lists many hotels twice. |
+| Hotel de-duplication | 23,750 listings → 16,326 hotels. **7,424 duplicate listings removed (31%)**. 4,234 hotels confirmed by 2+ sources. **5.8 s** for the whole run. |
+| Accuracy where it matters | One hotel listed by different sources: hand-checked **F1 0.979** (precision 0.988, recall 0.970). Raw Wikidata IDs say 0.938, because Wikidata lists many hotels twice. |
 | India | Across sources: Jaipur 1.000, Mumbai 0.952, Goa 0.952, Delhi 0.919 (raw). OYO's re-listings of one property are merged; its call-centre number is recognised and ignored. |
 | No training data needed | Learns how much name, distance, address, phone and website count from the feeds themselves, in **2.7 s**. |
-| Human review | Only **4,787 of 3.88 million** candidate pairs (0.12%) go to a person. |
-| Attractions | 16,322 listings → 13,501 places, **F1 0.882** (precision 0.959), matched on every name a source gives ("Discovery Palace" = "Palais de la Découverte"). |
+| Human review | Only **4,795 of 3.93 million** candidate pairs (0.12%) go to a person. |
+| Attractions | 16,307 listings → 13,480 places, hand-checked **F1 0.904** (precision 0.989; raw 0.891), demolished sites left out, matched on every name a source gives ("Discovery Palace" = "Palais de la Découverte"). |
 | Rooms | **34/34** on a fresh set of supplier room names never used for tuning (plus 110/110 on earlier sets). |
 | Activities | Inclusions, "not included", duration and cancellation read from free text: **14/16** fully right on a fresh set (94/96 fields). OCTO suppliers send them structured. |
 | Scale | **200,649 listings in 9.8 s** on a laptop (generated feeds). |
@@ -52,9 +52,9 @@ In the live data, one Mumbai hotel arrives as "OYO 7892 Hotel Minerva Residency"
 ## Honest limits
 
 - Prices, routing and in-app ranking run on simulated supplier offers until a key is connected. The app labels them as simulated.
-- The 180 checked hotel pairs (`tests/fixtures/hotel-adjudication.mjs`) were labelled with an AI assistant, each verdict with a written reason, and not by an independent party. "Unsure" pairs count against us. **Before the demo: re-check them yourself, then change this line to say so.**
+- The 204 checked hotel pairs (`tests/fixtures/hotel-adjudication.mjs`) and 36 attraction pairs (`tests/fixtures/attraction-adjudication.mjs`) were labelled with an AI assistant, each verdict with a written reason, and not by an independent party. "Unsure" pairs count against us. **Before the demo: re-check them yourself, then change this line to say so.**
 - Weakest cities across sources: Bangkok 0.800 and Singapore 0.870 (raw), mostly renamed hotels and Wikidata listing the same hotel twice.
-- Attraction recall is 0.817: translations no source links ("Museum of Mankind" and "Musée de l'Homme") are still missed.
+- Attraction recall is 0.832: translations no source links ("Museum of Mankind" and "Musée de l'Homme") are still missed.
 
 ## Backup plan
 

@@ -74,32 +74,33 @@ Limits to know about: the pricing adapters (TBO, Hotelbeds, LiteAPI, OCTO, Amade
 
 ### Measured accuracy
 
-`npm run eval` reproduces every number below. It reads a copy of the live catalogue in memory and never writes to it. Figures are from the 2026-11-19 snapshot: 9 cities (Dubai, Paris, London, Singapore, Bangkok, Goa, Jaipur, Delhi, Mumbai), 23,780 hotel listings from 5 sources and 16,322 attraction listings.
+`npm run eval` reproduces every number below. It reads a copy of the live catalogue in memory and never writes to it. Figures are from the 2026-11-19 snapshot: 9 cities (Dubai, Paris, London, Singapore, Bangkok, Goa, Jaipur, Delhi, Mumbai), 23,750 hotel listings from 5 sources and 16,307 attraction listings (Wikidata re-fetched that day without closed or demolished items).
 
 | What | How it is checked | Result |
 | --- | --- | --- |
-| **Hotel matching across sources** (one hotel listed by different sources: the problem statement's case) | Wikidata IDs the matcher never reads, on the 892 pairs they define | precision 0.918, recall 0.961, F1 0.939 |
-| Hotel matching across sources, hand-checked | every disagreement with Wikidata checked one by one (`tests/fixtures/hotel-adjudication.mjs`, 180 verdicts; 18 newer ones not yet checked count as Wikidata says) | **precision 0.986, recall 0.966, F1 0.976** |
-| Hotel matching, all pairs | the same IDs, including pairs inside one source | precision 0.773, recall 0.960, F1 0.857 (hand-checked 0.921) |
-| Baseline: Splink 4 on the same listings | the same IDs and rules (`tools/splink_baseline.py`, standard setup from Splink's documentation, given the same clean-up of shared phones and chain websites, not tuned) | across sources precision 0.794, recall 0.250, F1 0.380, against Lumina's raw 0.939 |
-| Attraction matching | Wikidata IDs, 4,109 cross-referenced listings | precision 0.959, recall 0.817, F1 0.882 |
-| Review load | pairs the model is unsure of | 4,787 of 3.88 million candidate pairs |
+| **Hotel matching across sources** (one hotel listed by different sources: the problem statement's case) | Wikidata IDs the matcher never reads, on the 902 pairs they define | precision 0.915, recall 0.963, F1 0.938 |
+| Hotel matching across sources, hand-checked | every disagreement with Wikidata checked one by one (`tests/fixtures/hotel-adjudication.mjs`, 204 verdicts; none left unchecked) | **precision 0.988, recall 0.970, F1 0.979** |
+| Hotel matching, all pairs | the same IDs, including pairs inside one source | precision 0.772, recall 0.963, F1 0.857 (hand-checked 0.924) |
+| Baseline: Splink 4 on the same listings | the same IDs and rules (`tools/splink_baseline.py`, standard setup from Splink's documentation, given the same clean-up of shared phones and chain websites, not tuned) | across sources precision 0.794, recall 0.250, F1 0.380, against Lumina's raw 0.939 on the same snapshot (run before the Wikidata refresh) |
+| Attraction matching | Wikidata IDs, 4,094 cross-referenced listings | precision 0.964, recall 0.828, F1 0.891 |
+| Attraction matching, hand-checked | every merge Wikidata disputes, checked one by one (`tests/fixtures/attraction-adjudication.mjs`, 36 verdicts: 23 are one site under two items, such as Humayun's Tomb and its complex) | **precision 0.989, recall 0.832, F1 0.904** |
+| Review load | pairs the model is unsure of | 4,795 of 3.93 million candidate pairs |
 | Room names | 110 hand-written names, not from our generator (70 tuning + 40 held out) | 110/110 |
 | Room names, fresh | 34 more, written after tuning and scored once | **34/34** |
 | Activity texts (inclusions, "not included", duration, cancellation) | 40 hand-written listings (24 tuning + 16 held out) | 40/40 |
 | Activity texts, fresh | 16 more, written after tuning and scored once | **14/16** (94/96 fields) |
-| Human review | simulated reviewer answering the most uncertain pairs (raw, all pairs) | F1 0.857 → 0.864 after 50 decisions → 0.868 after 100 |
+| Human review | simulated reviewer answering the most uncertain pairs (raw, all pairs) | F1 0.857 → 0.864 after 50 decisions → 0.869 after 100 |
 | Ranking (**simulated** bookings) | NDCG@10 on held-out sessions, 3 seeds | supplier order 0.69–0.71, cheapest first 0.73–0.89, learned 0.985–0.993 |
 
 Notes:
-- Why "across sources" is the headline: Wikidata itself holds many re-listings of one building as separate items, above all in India (one property as "OYO 7892 Hotel Minerva Residency" and "Collection O 81647 Hotel Minerva Residency", 40 m apart). Merging them is right for a traveller but counts as an error against Wikidata IDs, so 178 of the 255 "wrong" merges are pairs inside one source. Across sources, per city (raw): Paris 0.964, Mumbai 0.952, Goa 0.952, London 0.951, Dubai 0.939, Delhi 0.919, Jaipur 1.000, Singapore 0.870, Bangkok 0.800.
+- Why "across sources" is the headline: Wikidata itself holds many re-listings of one building as separate items, above all in India (one property as "OYO 7892 Hotel Minerva Residency" and "Collection O 81647 Hotel Minerva Residency", 40 m apart). Merging them is right for a traveller but counts as an error against Wikidata IDs, so 179 of the 260 "wrong" merges are pairs inside one source. Across sources, per city (raw): Paris 0.964, Mumbai 0.952, Goa 0.952, London 0.951, Dubai 0.939, Delhi 0.927, Jaipur 1.000, Singapore 0.874, Bangkok 0.766 (20 pairs).
 - Raw Wikidata understates accuracy across sources too: "Conrad Bangkok" twice, "Hotel 81 (Gold)" and "Hotel 81 Gold". In the hand check, pairs that could not be decided (mostly Dubai hotels that look renamed but could not be confirmed) are scored as if Wikidata were right. Real false merges found by the hand check stay in the score: The Dorchester and its sister hotel 45 Park Lane next door, two OYO houses at 24 and 30 Sussex Gardens.
 - What the larger catalogue taught the matcher: a phone number given by four or more differently named listings is a central reservations line (OYO's call centre had chained 17 Goa homes into one); a website is compared by registrable domain (conradhotels3.hilton.com is hilton.com); a pin contradicted by a shared phone no longer vetoes a merge; a name is also compared without its operator suffix (", Firmdale Hotels"); pairs blocking never compared are scored with the learned weights instead of being assumed different.
 - Remaining misses are mostly exact names 100–250 m apart (an imprecise Wikidata pin), which the independence assumption of Fellegi–Sunter scores too low; they sit in the review queue. Attraction misses are mostly translations no source links ("Museum of Mankind" and "Musée de l'Homme").
 - The first held-out room and activity sets were looked at once, to fix two misses, so they are not fully unseen any more. That is why the fresh sets exist. Their two activity misses ("One-hour" written as a word, "Skip the ticket queue") are left unfixed on purpose, so the score stays honest.
 - Images: the same Commons photo arrives under different link forms. Lumina keeps one per file, and drops links that are not pictures (a Commons category page).
 - Feeding review decisions back into the learned weights was tried. It gave the same F1 as applying the decisions directly, so it was not kept.
-- Learning the hotel weights takes about 2.7 s for 23,780 listings.
+- Learning the hotel weights takes about 3 s for 23,750 listings.
 
 ### Simulation
 
