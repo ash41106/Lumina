@@ -39,8 +39,8 @@ try {
   await step('landing page renders with live numbers', async () => {
     await page.goto(BASE, { waitUntil: 'networkidle2' });
     await page.waitForFunction((s) => /\d/.test(document.querySelector(s)?.innerText || ''), { timeout: 20000 }, sel('hero-stats'));
-    await page.waitForSelector('.golden h4');
-    assert.match(await text('h1'), /Lumina/);
+    await page.waitForSelector(`${sel('before-after')} .ba-hotel b`, { timeout: 20000 });
+    assert.match(await text('h1'), /listing page/);
     await noOverflow('landing');
     await shot('01-landing');
     for (let y = 0; y < await page.evaluate(() => document.body.scrollHeight); y += 500) { await page.evaluate((v) => window.scrollTo(0, v), y); await new Promise((r) => setTimeout(r, 120)); }
@@ -56,14 +56,14 @@ try {
     await page.waitForFunction((s, b) => document.querySelector(s).innerText !== b, { timeout: 20000 }, sel('proof-grid'), before);
   });
 
-  await step('landing destination filter narrows the catalogue to one city', async () => {
-    await page.waitForSelector(`${sel('dest-cards')} article`);
-    const city = await page.$eval(sel('filter-city'), (el) => el.options[1].value);
-    await page.select(sel('filter-city'), city);
-    await page.click(sel('discover'));
-    await page.waitForFunction((s, c) => { const els = [...document.querySelectorAll(`${s} article header div span`)]; return els.length > 0 && els.every((e) => e.innerText === c); }, { timeout: 10000 }, sel('dest-cards'), city);
-    await page.$eval(sel('dest-cards'), (el) => el.scrollIntoView({ block: 'center' }));
-    await shot('02b-landing-destinations');
+  await step('landing answers the problem statement line by line', async () => {
+    const rows = await page.$$eval(`${sel('coverage')} .cov-row`, (els) => els.map((e) => e.innerText));
+    assert.equal(rows.length, 10, 'ten problem-statement lines');
+    assert.ok(rows.every((r) => /Live data|Hand-checked text|Needs supplier keys|Live offers|Simulated|Projection/.test(r)), 'every line says what backs it');
+    const merged = await text(sel('before-after'));
+    assert.match(merged, /Supplier results today[\s\S]*On the listing page[\s\S]*\$\d/i);
+    await page.$eval(sel('coverage'), (el) => el.scrollIntoView({ block: 'start' }));
+    await shot('02b-landing-coverage');
     await page.evaluate(() => window.scrollTo(0, 0));
   });
 
@@ -298,7 +298,7 @@ try {
     await pipelineDone();
     await shot('09-mobile-overview');
     await page.goto(BASE, { waitUntil: 'networkidle2' });
-    await page.waitForSelector('.golden h4');
+    await page.waitForSelector('[data-testid="before-after"] .ba-hotel b');
     await noOverflow('mobile landing');
     await shot('10-mobile-landing');
   });

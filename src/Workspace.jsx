@@ -24,19 +24,19 @@ import Account from './pages/Account';
 import Sources from './pages/Sources';
 
 const PAGES = [
-  { key: 'overview', group: 'Catalogue', label: 'Command Center', icon: LayoutDashboard, desc: 'The whole multi-supplier catalogue at a glance', el: Overview },
+  { key: 'overview', group: 'Overview', label: 'Command Center', icon: LayoutDashboard, desc: 'The whole multi-supplier catalogue at a glance', el: Overview },
   { key: 'sources', label: 'Data Sources', icon: Plug, desc: 'The real feeds behind the catalogue: add a city, refresh it, see what each source returned', el: Sources },
+  { key: 'hotels', group: 'Hotels', label: 'Hotel Resolution', icon: Building2, desc: 'Duplicate hotels merged, with the evidence behind every match', el: Hotels },
+  { key: 'rooms', needsPrices: true, label: 'Room Mapping', icon: BedDouble, desc: 'One room catalogue and price comparison across suppliers', el: Rooms },
+  { key: 'ranking', needsPrices: true, label: 'Hotel Ranking', icon: ListOrdered, desc: 'Listing order that balances price, quality and reliability, and learns from bookings', el: Ranking },
+  { key: 'tours', group: 'Sightseeing', label: 'Attractions and Packages', icon: Ticket, desc: 'Same attraction, different package: matched, compared and ranked without losing the differences', el: Tours },
+  { key: 'suppliers', group: 'Suppliers and price', label: 'Supplier Intel', icon: ShieldCheck, desc: 'Reliability, price wins and content quality for every supplier', el: Suppliers },
+  { key: 'radar', needsPrices: true, label: 'Price Radar', icon: RadarIcon, desc: 'Supplier price errors caught before they reach a customer', el: Radar },
+  { key: 'routing', needsPrices: true, label: 'Smart Routing', icon: GitBranch, desc: 'Send each booking to the supplier most likely to confirm it profitably, with automatic failover', el: Routing },
+  { key: 'whatif', needsPrices: true, label: 'What-if Lab', icon: FlaskConical, desc: 'See what losing a supplier or a price change would do, before it happens', el: WhatIf },
+  { key: 'review', group: 'Tools', label: 'Review Queue', icon: UserCheck, desc: 'Decide only the pairs the model is unsure about', el: Review },
   { key: 'ask', needsPrices: true, label: 'Ask Lumina', icon: Sparkles, desc: 'Search hotels and experiences across every supplier in plain English', el: Ask },
   { key: 'live', label: 'Live Feed', icon: Radio, desc: 'Watch supplier listings arrive and merge into single hotels', el: Live },
-  { key: 'hotels', label: 'Hotel Resolution', icon: Building2, desc: 'Duplicate hotels merged, with the evidence behind every match', el: Hotels },
-  { key: 'rooms', needsPrices: true, label: 'Room Mapping', icon: BedDouble, desc: 'One room catalogue and price comparison across suppliers', el: Rooms },
-  { key: 'tours', label: 'Sightseeing', icon: Ticket, desc: 'Same attraction, different package: matched, compared and ranked without losing the differences', el: Tours },
-  { key: 'review', label: 'Review Queue', icon: UserCheck, desc: 'Decide only the pairs the model is unsure about', el: Review },
-  { key: 'ranking', needsPrices: true, group: 'Optimise', label: 'Ranking Studio', icon: ListOrdered, desc: 'Listing order that balances price, quality and reliability, and learns from bookings', el: Ranking },
-  { key: 'routing', needsPrices: true, label: 'Smart Routing', icon: GitBranch, desc: 'Send each booking to the supplier most likely to confirm it profitably, with automatic failover', el: Routing },
-  { key: 'radar', needsPrices: true, label: 'Price Radar', icon: RadarIcon, desc: 'Supplier price errors caught before they reach a customer', el: Radar },
-  { key: 'whatif', needsPrices: true, label: 'What-if Lab', icon: FlaskConical, desc: 'See what losing a supplier or a price change would do, before it happens', el: WhatIf },
-  { key: 'suppliers', label: 'Supplier Intel', icon: ShieldCheck, desc: 'Reliability, price wins and content quality for every supplier', el: Suppliers },
 ];
 const ACCOUNT = { key: 'account', label: 'Account', desc: 'Your profile, password and data', el: Account };
 const DEFAULTS = { config: { seed: 42, hotelsPerCity: 30, noise: 1, source: 'generated' }, threshold: 0.8, overrides: {} };

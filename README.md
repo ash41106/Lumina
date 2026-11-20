@@ -15,7 +15,7 @@ npm run dev
 
 Then open http://localhost:5173. On Windows you can double-click `run.bat` instead.
 
-`npm run dev` starts two things together: the web app (port 5173) and the accounts API (port 8787).
+`npm run dev` starts two things together: the web app (port 5173) and the accounts API (port 8787). If a port is already taken by another app, the next free one is used and the terminal prints the address to open.
 
 ## What it does
 

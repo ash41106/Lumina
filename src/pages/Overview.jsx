@@ -1,10 +1,11 @@
 import { useMemo } from 'react';
 import { motion } from 'framer-motion';
-import { Layers, Target, Zap, BedDouble, Ticket, TrendingDown, ArrowRight, Images } from 'lucide-react';
+import { Layers, Target, Zap, BedDouble, Ticket, TrendingDown, ArrowRight, Images, ClipboardCheck } from 'lucide-react';
+import Coverage from '../components/Coverage';
 import { Card, Kpi, Counter, Histogram, LineChart, Bar, Ring, pct, fmt } from '../components/ui';
-import { SUPPLIERS } from '../engine/generator';
 
-export default function Overview({ run, resolved, scorecards, threshold, setPage }) {
+export default function Overview({ run, resolved, scorecards, threshold, setPage, feed }) {
+  const priced = !!feed?.catalogue?.records?.some((r) => r.offers?.length);
   const { metrics, entities } = resolved;
   const live = run.live;
   const multi = entities.filter((e) => e.suppliers.length > 1);
@@ -23,23 +24,22 @@ export default function Overview({ run, resolved, scorecards, threshold, setPage
 
   return (
     <div className="grid" style={{ gap: 18 }}>
-      <motion.div className="hero" initial={{ opacity: 0, scale: 0.98 }} animate={{ opacity: 1, scale: 1 }} transition={{ duration: 0.5 }}>
-        <div className="orb" style={{ width: 300, height: 300, right: -80, top: -120 }} />
-        <div className="orb" style={{ width: 180, height: 180, right: 160, bottom: -110 }} />
-        <h2>One catalogue. Every supplier. Zero duplicates.</h2>
-        <p>{live
-          ? <>Lumina read {SUPPLIERS.length} live sources ({SUPPLIERS.map((s) => s.name).join(', ')}) and merged them into one catalogue in <b>{fmt(run.ms)} ms</b>. It learned how to match listings on its own, with no labelled data. Accuracy below is measured on the listings that carry an independent Wikidata cross-reference, which the matcher never sees.</>
-          : <>Lumina ingested {SUPPLIERS.length} noisy supplier feeds and merged them into one clean catalogue in <b>{fmt(run.ms)} ms</b>. It learned how to match listings on its own (no labelled data), mapped every room type to a standard format, and kept tour packages with different inclusions as separate variants.</>}</p>
-        <div className="funnel">
-          <div className="step"><b><Counter value={run.records.length} /></b><span>raw hotel listings</span></div>
-          <ArrowRight size={18} />
-          <div className="step"><b><Counter value={run.pairs.length} /></b><span>candidate pairs ({pct(reduction, 2)} pruned)</span></div>
-          <ArrowRight size={18} />
-          <div className="step"><b><Counter value={entities.length} /></b><span>unified properties</span></div>
-          <ArrowRight size={18} />
-          <div className="step"><b><Counter value={multi.length} /></b><span>multi-supplier comparisons</span></div>
-        </div>
+      <motion.div className="funnel-strip" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.4 }} data-testid="funnel">
+        <div><b><Counter value={run.records.length} /></b><span>{live ? 'live hotel listings' : 'simulated hotel listings'}</span></div>
+        <ArrowRight size={16} />
+        <div><b><Counter value={run.pairs.length} /></b><span>pairs compared ({pct(reduction, 2)} skipped safely)</span></div>
+        <ArrowRight size={16} />
+        <div><b><Counter value={entities.length} /></b><span>hotels after merging</span></div>
+        <ArrowRight size={16} />
+        <div><b><Counter value={multi.length} /></b><span>confirmed by 2+ {live ? 'sources' : 'suppliers'}</span></div>
+        <div className="funnel-time"><b>{fmt(run.ms)} ms</b><span>end to end, no labelled data</span></div>
       </motion.div>
+
+      <Card delay={0.05}>
+        <h3><ClipboardCheck size={16} /> Problem statement coverage</h3>
+        <p className="sub">Each line of Multi Supplier Optimization, the result measured for it and what backs it today. Open a line to see it working.</p>
+        <Coverage compact priced={priced} open={setPage} />
+      </Card>
 
       <div className="grid g4">
         <Kpi icon={Target} label={live ? 'Match F1 on cross-referenced listings' : 'Match F1'} value={metrics.f1 * 100} decimals={1} suffix="%" hint={live ? `P ${pct(metrics.precision)} · R ${pct(metrics.recall)} · ${fmt(metrics.labelled)} listings with a known identity` : `P ${pct(metrics.precision)} · R ${pct(metrics.recall)}`} delay={0.05} />
